@@ -1,0 +1,9 @@
+{
+  "name": "aloop",
+  "short_name": "aloop",
+  "id": "/",
+  "start_url": "/notifications",
+  "scope": "/",
+  "display": "standalone",
+  "icons": [{"src": "/assets/mark.png", "sizes": "35x35", "type": "image/png"}]
+}

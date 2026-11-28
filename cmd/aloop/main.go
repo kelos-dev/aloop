@@ -42,6 +42,7 @@ type config struct {
 	Notifications     string      `json:"notifications"`
 	Timezone          string      `json:"timezone"`
 	DailyAt           string      `json:"daily_at"`
+	WebPushContact    string      `json:"web_push_contact"`
 	WebListen         string      `json:"web_listen"`
 }
 
@@ -211,6 +212,9 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 		return err
 	}
 	defer inbox.Close()
+	if err := notifications.ImportChat(inbox); err != nil {
+		return err
+	}
 	tools := personal.Tools(personal.MailSources{Maildir: m, Google: google}, tasks, notifications)
 	agent, err := aloop.New(inbox, cfg.Prompt, zone, triage, worker, tools...)
 	if err != nil {
@@ -234,12 +238,20 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	if cfg.WebListen != "" {
+		password := os.Getenv("ALOOP_WEB_PASSWORD")
+		var push *dashboard.BrowserPush
+		if cfg.WebPushContact != "" && password != "" {
+			push, err = dashboard.NewBrowserPush(inbox, cfg.WebPushContact, http.DefaultTransport)
+			if err != nil {
+				return err
+			}
+		}
 		listener, err := net.Listen("tcp", cfg.WebListen)
 		if err != nil {
 			return err
 		}
 		server := &http.Server{
-			Handler:           dashboard.Handler(inbox, notifications, zone, cfg.DailyAt, os.Getenv("ALOOP_WEB_PASSWORD"), google),
+			Handler:           dashboard.Handler(inbox, notifications, zone, cfg.DailyAt, password, google, push),
 			ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute,
 		}
 		defer func() {
@@ -254,6 +266,14 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 				cancel(err)
 			}
 		}()
+		if push != nil {
+			stopped := make(chan struct{})
+			go func() {
+				defer close(stopped)
+				push.Run(ctx)
+			}()
+			defer func() { cancel(nil); <-stopped }()
+		}
 		slog.Info("Dashboard listening", "address", listener.Addr())
 	}
 	if err := collect(); err != nil {
