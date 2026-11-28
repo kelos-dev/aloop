@@ -66,6 +66,11 @@ func TestDashboardGoogleConsent(t *testing.T) {
 	}
 	connection := open()
 	handler := Handler(inbox, nil, time.UTC, "09:00", "test", connection, nil)
+	signIn := sessionRequest(handler, "POST", "/login", url.Values{"password": {"test"}}, nil, "")
+	if signIn.Code != http.StatusSeeOther || len(signIn.Result().Cookies()) != 1 {
+		t.Fatal("expected a dashboard session for Google consent")
+	}
+	session := signIn.Result().Cookies()[0]
 	request := func(method, path, from, form string, auth bool, c *http.Cookie) *http.Response {
 		r := httptest.NewRequest(method, origin+path, strings.NewReader(form))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -73,7 +78,7 @@ func TestDashboardGoogleConsent(t *testing.T) {
 			r.Header.Set("Origin", from)
 		}
 		if auth {
-			r.SetBasicAuth("aloop", "test")
+			r.AddCookie(session)
 		}
 		if c != nil {
 			r.AddCookie(c)
@@ -81,6 +86,19 @@ func TestDashboardGoogleConsent(t *testing.T) {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		return w.Result()
+	}
+	for _, method := range []string{"POST", "GET"} {
+		path := "/oauth/google/connect"
+		if method == "GET" {
+			path = personal.GoogleCallback + "?code=fixture&state=expired"
+		}
+		r := httptest.NewRequest(method, origin+path, nil)
+		r.Header.Set("Sec-Fetch-Mode", "navigate")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login?next=%2Finbox" || exchanges != 0 {
+			t.Fatalf("unauthenticated Google navigation: %d, %q", w.Code, w.Header().Get("Location"))
+		}
 	}
 	for _, tc := range []struct {
 		from string
