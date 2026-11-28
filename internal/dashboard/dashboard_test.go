@@ -42,8 +42,8 @@ func TestDashboardViews(t *testing.T) {
 		want, absent             string
 	}{
 		{"/", "test", "", 200, "Agent overview", "Private"},
-		{"/inbox", "test", "", 401, "Private view", "message"},
-		{"/notifications", "test", "wrong", 401, "Private view", "digest&gt;"},
+		{"/inbox", "test", "", 401, "Sign in to aloop", "message"},
+		{"/notifications", "test", "wrong", 401, "Sign in to aloop", "digest&gt;"},
 		{"/inbox", "", "any", 403, "Private view", "message"},
 		{"/inbox", "test", "test", 200, "Private &lt;message&gt;", "private-reference"},
 		{"/inbox?state=deferred", "test", "test", 200, "No signals in this view", "message"},

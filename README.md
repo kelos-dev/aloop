@@ -56,7 +56,9 @@ aloop stores the offline grant in a mode-0600 file beside the inbox database on 
 
 Set `"web_listen": "127.0.0.1:8080"` in the configuration and start aloop in continuous mode. Open `http://127.0.0.1:8080` to see pending and handled signal counts, the processing flow, and completed tool actions. Refresh the page to read the current state. Leaving out `web_listen` keeps the HTTP listener disabled.
 
-The overview is public. To enable the personal views, supply `ALOOP_WEB_PASSWORD` and sign in with username `aloop` over localhost or HTTPS. **Signal inbox** shows summaries and deferred signals. **Notifications** shows the 30 most recent messages saved by the agent.
+The overview is public. To enable the personal views, supply `ALOOP_WEB_PASSWORD` and enter that password in the dashboard over HTTPS or localhost. **Signal inbox** shows summaries and deferred signals. **Notifications** shows the 30 most recent messages saved by the agent.
+
+Select **Keep me signed in on this device** to stay signed in for 30 days, including after restarting the browser or aloop. With the checkbox cleared, the browser receives a session cookie valid for up to 12 hours. **Sign out** revokes the current device’s session. Changing the dashboard password invalidates existing sessions. If sign-in expires while composing a chat reply, the sign-in form keeps the message and sends it after authentication. HTTP clients can still use Basic authentication with username `aloop`. HTTPS reverse proxies should forward the original `Host` header so aloop can distinguish the public site from loopback HTTP development.
 
 ### Browser notifications
 

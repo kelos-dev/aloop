@@ -8,6 +8,7 @@ async function refreshChat() {
   try {
     if (document.visibilityState !== 'visible') return;
     const response = await fetch(location.href, {cache: 'no-store'});
+    document.querySelector('#chat-sign-in').hidden = response.status !== 401;
     if (!response.ok) return;
     const page = new DOMParser().parseFromString(await response.text(), 'text/html');
     const next = page.querySelector('#conversation');

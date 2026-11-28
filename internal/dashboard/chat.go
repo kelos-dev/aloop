@@ -9,10 +9,16 @@ import (
 	"github.com/kelos-dev/aloop"
 )
 
-func registerChat(mux *http.ServeMux, inbox *aloop.Inbox, password string) {
+type chatDraft struct {
+	Request, Message, Reply string
+}
+
+func registerChat(mux *http.ServeMux, inbox *aloop.Inbox, auth dashboardAuth, renderSignIn http.HandlerFunc) {
 	post := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if status := privateStatus(w, r, password); status != http.StatusOK {
+		status := auth.status(w, r)
+		needsSignIn := status == http.StatusUnauthorized && browserNavigation(r)
+		if status != http.StatusOK && !needsSignIn {
 			http.Error(w, http.StatusText(status), status)
 			return
 		}
@@ -20,6 +26,15 @@ func registerChat(mux *http.ServeMux, inbox *aloop.Inbox, password string) {
 		if err := r.ParseForm(); err != nil {
 			http.Error(w, "Invalid chat form.", http.StatusBadRequest)
 			return
+		}
+		if needsSignIn {
+			if !auth.passwordMatches(r.PostForm.Get("password")) {
+				renderSignIn(w, r)
+				return
+			}
+			if !auth.issueSession(w, r, r.PostForm.Get("remember") == "on") {
+				return
+			}
 		}
 		err := inbox.SendChat(r.PostForm.Get("request"), r.PostForm.Get("message"), r.PostForm.Get("reply"))
 		if errors.Is(err, aloop.ErrChatMessage) {

@@ -3,8 +3,6 @@ package dashboard
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"crypto/subtle"
 	"embed"
 	"errors"
 	"html/template"
@@ -36,9 +34,11 @@ type view struct {
 	Messages                                      []personal.Notification
 	Chat                                          []aloop.ChatMessage
 	Reply                                         *aloop.ChatMessage
+	Draft                                         *chatDraft
 	RequestID, Older, PushPublicKey               string
 	Location                                      *time.Location
-	Locked                                        bool
+	Locked, SignedIn, LoginFailed, Remember       bool
+	ReturnTo                                      string
 	PrivateEnabled                                bool
 	GoogleConfigured, DriveConnected              bool
 	GoogleEmail, GoogleMessage                    string
@@ -47,33 +47,61 @@ type view struct {
 // Handler serves public totals and password-protected personal content.
 func Handler(inbox *aloop.Inbox, notifications *personal.Notifications, zone *time.Location, daily, password string, google *personal.GoogleConnection, push *BrowserPush) http.Handler {
 	mux := http.NewServeMux()
+	auth := dashboardAuth{inbox, password}
+	auth.register(mux)
 	if google != nil {
-		registerGoogle(mux, google, inbox, password)
+		registerGoogle(mux, google, inbox, auth)
 	}
-	registerChat(mux, inbox, password)
 	if push != nil {
-		push.register(mux, password)
+		push.register(mux, auth)
 	}
 	assets, err := fs.Sub(files, "assets")
 	if err != nil {
 		panic(err)
 	}
 	mux.Handle("GET /assets/{name}", http.StripPrefix("/assets", http.FileServerFS(assets)))
-	render := func(w http.ResponseWriter, r *http.Request) {
+	render := func(w http.ResponseWriter, r *http.Request, draft *chatDraft) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; worker-src 'self'; manifest-src 'self'; connect-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'")
 		now := time.Now().In(zone)
 		v := view{
-			Path: r.URL.Path, Date: now.Format("Mon, 02 Jan 2006"), Time: now.Format("15:04:05 MST"),
+			Path: r.URL.Path, Draft: draft, Date: now.Format("Mon, 02 Jan 2006"), Time: now.Format("15:04:05 MST"),
 			Daily: daily, Zone: zone.String(), Location: zone, PrivateEnabled: password != "",
 		}
-		v.Title = map[string]string{"/": "Overview", "/inbox": "Signal inbox", "/notifications": "Notifications", "/chat": "Chat"}[v.Path]
 		code := http.StatusOK
-		if v.Path != "/" {
-			code = privateStatus(w, r, password)
+		v.SignedIn = draft == nil && auth.hasSession(r)
+		if draft != nil {
+			v.Locked = true
+			v.LoginFailed = r.PostForm.Has("password")
+			v.Remember = r.PostForm.Get("remember") == "on"
+		} else if v.Path == "/login" {
+			target := signInTarget(r.URL.Query().Get("next"))
+			if v.SignedIn {
+				http.Redirect(w, r, target.String(), http.StatusSeeOther)
+				return
+			}
+			v.Path, v.ReturnTo = target.Path, target.String()
+			v.Locked = true
+			if !v.PrivateEnabled {
+				code = http.StatusForbidden
+			}
+			retry := r.URL.Query().Get("retry")
+			v.Remember = retry == "remember"
+			v.LoginFailed = retry == "password" || v.Remember
+		} else if v.Path != "/" && !v.SignedIn {
+			code = auth.basicStatus(w, r)
 			v.Locked = code != http.StatusOK
+			if v.Locked {
+				target := signInTarget(r.URL.RequestURI())
+				if code == http.StatusUnauthorized && browserNavigation(r) {
+					http.Redirect(w, r, loginURL(target, ""), http.StatusSeeOther)
+					return
+				}
+				v.ReturnTo = target.String()
+			}
 		}
+		v.Title = map[string]string{"/": "Overview", "/inbox": "Signal inbox", "/notifications": "Notifications", "/chat": "Chat"}[v.Path]
 		if v.Path == "/inbox" && !v.Locked && google != nil {
 			v.GoogleConfigured = true
 			v.GoogleEmail, v.DriveConnected = google.Status()
@@ -113,23 +141,13 @@ func Handler(inbox *aloop.Inbox, notifications *personal.Notifications, zone *ti
 		w.WriteHeader(code)
 		_, _ = buf.WriteTo(w)
 	}
-	for _, pattern := range []string{"GET /{$}", "GET /inbox", "GET /notifications", "GET /chat"} {
-		mux.HandleFunc(pattern, render)
+	registerChat(mux, inbox, auth, func(w http.ResponseWriter, r *http.Request) {
+		render(w, r, &chatDraft{Request: r.PostForm.Get("request"), Message: r.PostForm.Get("message"), Reply: r.PostForm.Get("reply")})
+	})
+	for _, pattern := range []string{"GET /{$}", "GET /inbox", "GET /notifications", "GET /chat", "GET /login"} {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { render(w, r, nil) })
 	}
 	return mux
-}
-
-func privateStatus(w http.ResponseWriter, r *http.Request, password string) int {
-	if password == "" {
-		return http.StatusForbidden
-	}
-	user, supplied, ok := r.BasicAuth()
-	got, want := sha256.Sum256([]byte(supplied)), sha256.Sum256([]byte(password))
-	if !ok || user != "aloop" || subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
-		w.Header().Set("WWW-Authenticate", `Basic realm="aloop", charset="UTF-8"`)
-		return http.StatusUnauthorized
-	}
-	return http.StatusOK
 }
 
 func (v *view) summarize(s aloop.InboxStatus, filter string) {

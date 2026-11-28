@@ -18,7 +18,7 @@ type googleConsent struct {
 	expires         time.Time
 }
 
-func registerGoogle(mux *http.ServeMux, google *personal.GoogleConnection, inbox *aloop.Inbox, password string) {
+func registerGoogle(mux *http.ServeMux, google *personal.GoogleConnection, inbox *aloop.Inbox, auth dashboardAuth) {
 	redirect, _ := url.Parse(google.RedirectURL())
 	origin := redirect.Scheme + "://" + redirect.Host
 	cookie := http.Cookie{Name: "aloop-google-state", Path: "/", HttpOnly: true, Secure: redirect.Scheme == "https", SameSite: http.SameSiteLaxMode}
@@ -31,7 +31,11 @@ func registerGoogle(mux *http.ServeMux, google *personal.GoogleConnection, inbox
 		return func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Referrer-Policy", "no-referrer")
-			if status := privateStatus(w, r, password); status != http.StatusOK {
+			if status := auth.status(w, r); status != http.StatusOK {
+				if status == http.StatusUnauthorized && browserNavigation(r) {
+					http.Redirect(w, r, loginURL(&url.URL{Path: "/inbox"}, ""), http.StatusSeeOther)
+					return
+				}
 				http.Error(w, http.StatusText(status), status)
 				return
 			}

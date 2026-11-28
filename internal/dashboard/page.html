@@ -27,10 +27,29 @@
   <main id="main">
     <header class="heading">
       <div><p class="date">{{.Date}}</p><h1>{{if eq .Path "/"}}Agent overview{{else}}{{.Title}}{{end}}</h1></div>
-      <div class="refresh"><span>Updated {{.Time}}</span><a href="{{.Path}}{{if .Reply}}?reply={{.Reply.ID}}{{else if .Filter}}?state={{.Filter}}{{end}}" aria-label="Refresh {{.Title}}"><i aria-hidden="true" class="icon refresh"></i>Refresh</a></div>
+      {{if not .Locked}}<div class="refresh">{{if .SignedIn}}<form method="post" action="/logout"><button type="submit">Sign out</button></form>{{end}}<span>Updated {{.Time}}</span><a href="{{.Path}}{{if .Reply}}?reply={{.Reply.ID}}{{else if .Filter}}?state={{.Filter}}{{end}}" aria-label="Refresh {{.Title}}"><i aria-hidden="true" class="icon refresh"></i>Refresh</a></div>{{end}}
     </header>
-    {{if .Locked}}
-      <section class="panel empty"><span class="empty-symbol"><i aria-hidden="true" class="icon lock"></i></span><h2>Private view</h2><p>{{if .PrivateEnabled}}Sign in as aloop with the dashboard password to view personal activity.{{else}}Set ALOOP_WEB_PASSWORD on the agent to enable personal views.{{end}}</p><a href="/">Back to overview <i aria-hidden="true" class="icon right"></i></a></section>
+    {{if and .Locked .PrivateEnabled}}
+      <section class="panel sign-in" aria-labelledby="login-title">
+        <span class="empty-symbol"><i aria-hidden="true" class="icon lock"></i></span>
+        <h2 id="login-title">Sign in to aloop</h2>
+        <form action="{{if .Draft}}/chat{{else}}/login{{end}}" method="post">
+          {{with .Draft}}
+          <input type="hidden" name="request" value="{{.Request}}">
+          <input type="hidden" name="reply" value="{{.Reply}}">
+          <label for="chat-draft">Your message</label>
+          <textarea id="chat-draft" name="message" rows="3" maxlength="4096" required>{{.Message}}</textarea>
+          {{else}}<input type="hidden" name="next" value="{{.ReturnTo}}">{{end}}
+          <input type="hidden" name="username" value="aloop" autocomplete="username">
+          <label for="dashboard-password">Dashboard password</label>
+          <input id="dashboard-password" type="password" name="password" autocomplete="current-password" required {{if .LoginFailed}}aria-invalid="true" aria-describedby="login-error"{{end}}>
+          {{if .LoginFailed}}<p id="login-error" role="alert">Incorrect dashboard password. Try again.</p>{{end}}
+          <label class="remember"><input type="checkbox" name="remember" {{if .Remember}}checked{{end}}> Keep me signed in on this device</label>
+          <button type="submit">{{if .Draft}}Sign in and send{{else}}Sign in{{end}}</button>
+        </form>
+      </section>
+    {{else if .Locked}}
+      <section class="panel empty"><span class="empty-symbol"><i aria-hidden="true" class="icon lock"></i></span><h2>Private view</h2><p>Set ALOOP_WEB_PASSWORD on the agent to enable personal views.</p><a href="/">Back to overview <i aria-hidden="true" class="icon right"></i></a></section>
     {{else if eq .Path "/"}}
       <section class="metrics" aria-label="Agent totals">
         <article class="metric"><div><span class="tile lavender"><i aria-hidden="true" class="icon inbox"></i></span><h2>Pending signals</h2></div><strong>{{.Pending}}</strong><p><span class="dot purple"></span>{{.Deferred}} deferred</p></article>
@@ -91,6 +110,7 @@
         <input type="hidden" name="request" value="{{.RequestID}}">
         <label for="chat-message">Message aloop</label>
         <textarea id="chat-message" name="message" rows="2" maxlength="4096" required placeholder="Ask a question…"></textarea>
+        <small id="chat-sign-in" role="status" hidden>Sign in again when you send this message.</small>
         <button type="submit">Send</button>
       </form>
     {{else}}

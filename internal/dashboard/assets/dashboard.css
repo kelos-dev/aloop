@@ -182,3 +182,14 @@ h1 { font-size: clamp(32px, 3vw, 46px); letter-spacing: -.055em; line-height: 1.
 .browser-notifications p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
 .browser-notifications button { border: 1px solid var(--violet); border-radius: 8px; padding: 8px 14px; color: var(--violet); background: white; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
 .browser-notifications button:disabled { cursor: wait; opacity: .65; }
+.sign-in { max-width: 420px; margin: 32px auto; padding: 28px; }
+.sign-in h2 { font-size: 23px; letter-spacing: -.03em; margin-bottom: 20px; }
+.sign-in form { display: grid; gap: 8px; }
+.sign-in label { font-size: 14px; font-weight: 600; }
+.sign-in input[type=password], .sign-in textarea { width: 100%; font: inherit; border: 1px solid #c7c2ce; border-radius: 8px; padding: 9px 12px; }
+.sign-in textarea { resize: vertical; }
+.sign-in .remember { display: flex; align-items: center; gap: 8px; margin-block: 8px 12px; font-weight: 400; }
+.remember input { width: 16px; height: 16px; margin: 0; accent-color: var(--violet); }
+.sign-in button { background: var(--violet); color: white; border: 0; border-radius: 8px; padding: 9px 16px; font: inherit; font-weight: 600; cursor: pointer; }
+.sign-in [role=alert] { color: #992b35; font-size: 14px; }
+.refresh button { background: transparent; border: 0; padding: 6px; color: var(--violet); font: inherit; cursor: pointer; }

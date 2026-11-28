@@ -41,7 +41,7 @@ func TestPrivateBrowserSubscriptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	push.register(mux, "password")
+	push.register(mux, dashboardAuth{inbox, "password"})
 	sub := testSubscription(t, "device")
 	request := func(method, origin, password string, sub webpush.Subscription) int {
 		body, err := json.Marshal(sub)

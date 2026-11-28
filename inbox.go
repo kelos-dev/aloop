@@ -42,7 +42,7 @@ func OpenInbox(path string) (*Inbox, error) {
 		return nil, err
 	}
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, key := range [][]byte{entries, seen, receipts, cursors, chatLog, chatIDs, chatQueue, pushKeys, pushDevices} {
+		for _, key := range [][]byte{entries, seen, receipts, cursors, chatLog, chatIDs, chatQueue, pushKeys, pushDevices, dashboardSessions} {
 			if _, err := tx.CreateBucketIfNotExists(key); err != nil {
 				return err
 			}

@@ -71,14 +71,14 @@ func validSubscription(sub webpush.Subscription) bool {
 	return err == nil
 }
 
-func (p *BrowserPush) register(mux *http.ServeMux, password string) {
+func (p *BrowserPush) register(mux *http.ServeMux, auth dashboardAuth) {
 	mux.HandleFunc("GET /push-worker.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeFileFS(w, r, files, "assets/push-worker.js")
 	})
 	update := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if status := privateStatus(w, r, password); status != http.StatusOK {
+		if status := auth.status(w, r); status != http.StatusOK {
 			http.Error(w, http.StatusText(status), status)
 			return
 		}
