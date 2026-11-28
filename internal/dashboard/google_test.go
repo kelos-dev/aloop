@@ -65,7 +65,7 @@ func TestDashboardGoogleConsent(t *testing.T) {
 		return g
 	}
 	connection := open()
-	handler := Handler(inbox, nil, time.UTC, "09:00", "test", connection)
+	handler := Handler(inbox, nil, time.UTC, "09:00", "test", connection, nil)
 	request := func(method, path, from, form string, auth bool, c *http.Cookie) *http.Response {
 		r := httptest.NewRequest(method, origin+path, strings.NewReader(form))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
