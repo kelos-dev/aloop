@@ -163,7 +163,11 @@ func (a *Agent) runSignals(ctx context.Context) error {
 	if err != nil || len(batch) == 0 {
 		return err
 	}
-	plan, err := a.triage(ctx, a.prompt, now, batch)
+	prompt, err := a.signalPrompt()
+	if err != nil {
+		return err
+	}
+	plan, err := a.triage(ctx, prompt, now, batch)
 	if err != nil {
 		return err
 	}
@@ -173,7 +177,7 @@ func (a *Agent) runSignals(ctx context.Context) error {
 	if len(plan.Run) == 0 {
 		return a.inbox.settle(now, plan.Dismiss, plan.Defer)
 	}
-	return a.work(ctx, now, batch, plan)
+	return a.work(ctx, prompt, now, batch, plan)
 }
 
 type step struct {
@@ -191,7 +195,7 @@ type observation struct {
 	Error  string `json:"error,omitempty"`
 }
 
-func (a *Agent) work(ctx context.Context, snapshotTime time.Time, batch []Entry, triage Plan) error {
+func (a *Agent) work(ctx context.Context, prompt string, snapshotTime time.Time, batch []Entry, triage Plan) error {
 	byID := map[string]Entry{}
 	for _, e := range batch {
 		byID[e.ID] = e
@@ -218,7 +222,7 @@ func (a *Agent) work(ctx context.Context, snapshotTime time.Time, batch []Entry,
 		}
 		var s step
 		input := map[string]any{"inbox": batch, "triage": triage, "tools": a.tools, "history": history, "completed": completed, "now": time.Now().In(a.location)}
-		if err := ask(ctx, a.worker, a.prompt+"\n"+workProtocol, input, &s); err != nil {
+		if err := ask(ctx, a.worker, prompt+"\n"+workProtocol, input, &s); err != nil {
 			return err
 		}
 		if s.Tool == "" {

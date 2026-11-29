@@ -13,6 +13,9 @@ async function refreshChat() {
     const page = new DOMParser().parseFromString(await response.text(), 'text/html');
     const next = page.querySelector('#conversation');
     if (next) updateTranscript(next);
+    const saved = document.querySelector('#saved-preferences');
+    const incoming = page.querySelector('#saved-preferences');
+    if (incoming && !saved.isEqualNode(incoming)) saved.replaceWith(incoming);
   } catch {
     // A subsequent poll can recover from a temporary network failure.
   } finally {

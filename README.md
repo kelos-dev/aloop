@@ -72,6 +72,8 @@ Open **Chat** in the private dashboard to ask aloop a question. Choose **Reply i
 
 User messages go directly to the same worker that handles signals. Messages and pending replies survive restarts. The transcript updates automatically while the page is open. Chat can answer from the conversation and read linked emails, including emails whose signals have already been handled. Mailbox-wide search and sending mail are outside its tool set.
 
+To set a standing preference, say “From now on, notify me immediately about Maya’s email.” Open **Chat → Saved preferences** to see the active rules. Ask “Forget the rule about Maya” to remove one. aloop stores each change with its chat acknowledgment in the inbox database. Chat receives the active rules on each turn. Inbox triage and the worker share the same rules for each batch, including after a restart.
+
 A notification tied to an email keeps its source reference. A digest can cite multiple email entries through the worker's `email_sources` field. Existing notifications are imported on first startup. An earlier email notification can recover its source from its effect receipt; an earlier timer-only digest has only its saved text.
 
 ### Configure triage and the worker
@@ -123,7 +125,7 @@ Use a stable, source-qualified ID per occurrence. A later reply gets its own ID.
 | `make test-e2e` | Exercise the CLI across process restarts and run the email-to-digest scenario with local fixtures. |
 | `make image` | Build and load `ghcr.io/kelos-dev/aloop:latest` with Docker Buildx for the local Linux architecture. |
 
-To exercise live Decisions triage and a signed-in Codex worker, run `ALOOP_LIVE_CODEX=1 make test-e2e`. This opt-in test sends synthetic inbox summaries to Decisions and runs the registered tools through a Codex worker using your account. It checks triage decisions, a task update against a local Todoist fixture, and notifications written to disk.
+To exercise live Decisions triage and a signed-in Codex worker, run `ALOOP_LIVE_CODEX=1 make test-e2e`. These opt-in tests use synthetic chat and inbox data with your account. They check triage decisions, a task update against a local Todoist fixture, and notifications written to disk. To run just the preference scenario, use `ALOOP_LIVE_CODEX=1 go test -count=1 -v -run "^TestE2ELiveChatPreference$" ./internal/personal`. It compares routing before and after a chat preference and checks the notification delivered after reopening the inbox.
 
 The image includes Claude Code and Codex and runs as the non-root `node` user. Mount the configuration, Maildir, and writable state and notification directories at the paths in your configuration. Supply credentials at runtime. Use `REGISTRY` and `VERSION` to change the image tag. To publish a multi-platform image, set `IMAGE_PLATFORMS=linux/amd64,linux/arm64 PUSH=true` on the image target.
 

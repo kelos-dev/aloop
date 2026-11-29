@@ -32,6 +32,7 @@ type view struct {
 	Sources, Actions                              []group
 	Signals                                       []aloop.PendingSignal
 	Messages                                      []personal.Notification
+	Preferences                                   []aloop.Preference
 	Chat                                          []aloop.ChatMessage
 	Reply                                         *aloop.ChatMessage
 	Draft                                         *chatDraft
