@@ -17,7 +17,8 @@ import (
 	"github.com/kelos-dev/aloop/backend"
 )
 
-func TestE2ELiveDecisionsAndCodexTools(t *testing.T) {
+func liveModels(t *testing.T) (*backend.Decisions, *backend.CLI) {
+	t.Helper()
 	if os.Getenv("ALOOP_LIVE_CODEX") != "1" {
 		t.Skip("set ALOOP_LIVE_CODEX=1 to use a signed-in Codex CLI")
 	}
@@ -38,6 +39,15 @@ func TestE2ELiveDecisionsAndCodexTools(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	decisions, err := backend.NewDecisions("", home, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return decisions, model
+}
+
+func TestE2ELiveDecisionsAndCodexTools(t *testing.T) {
+	decisions, model := liveModels(t)
 	root := t.TempDir()
 	for _, dir := range []string{"new", "cur", "tmp"} {
 		if err := os.Mkdir(filepath.Join(root, dir), 0700); err != nil {
@@ -83,10 +93,6 @@ func TestE2ELiveDecisionsAndCodexTools(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	decisions, err := backend.NewDecisions("", home, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var plans []aloop.Plan
 	var batches [][]string
 	calls := 0
@@ -191,4 +197,108 @@ Use the source records for exact details.`
 	if err != nil || len(files) != 2 {
 		t.Fatalf("notification files=%v, err=%v", files, err)
 	}
+}
+
+func TestE2ELiveChatPreference(t *testing.T) {
+	decisions, codex := liveModels(t)
+	path := filepath.Join(t.TempDir(), "inbox")
+	const standing = "Save routine office updates for the daily digest. Notify me immediately about urgent email."
+	const marker = "CEDAR-17"
+	const request = "From now on, notify me immediately about every email from Maya, even routine office updates. Start those notifications with CEDAR-17."
+	inbox, err := aloop.OpenInbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	maya := aloop.Entry{ID: "maya", Source: "email", Summary: "From Maya: Routine office update. The blue folders arrived."}
+	if err := inbox.Append(maya); err != nil {
+		t.Fatal(err)
+	}
+	baseline := func(ctx context.Context, prompt string, now time.Time, entries []aloop.Entry) (aloop.Plan, error) {
+		plan, err := decisions.Decide(ctx, prompt, now, entries)
+		if err == nil {
+			t.Logf("Decisions before chat: %+v", plan)
+			if len(plan.Defer) != 1 || plan.Defer[0].ID != maya.ID {
+				t.Fatalf("expected routine mail to wait for the digest: %+v", plan)
+			}
+		}
+		return plan, err
+	}
+	agent, err := aloop.New(inbox, standing, time.UTC, baseline, codex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := inbox.SendChat("maya", request, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	answer, err := inbox.ChatMessage("answer:user:maya")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("Chat acknowledgment: %s", answer.Text)
+	if err := inbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	inbox, err = aloop.OpenInbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbox.Close()
+
+	triage := func(ctx context.Context, prompt string, now time.Time, entries []aloop.Entry) (aloop.Plan, error) {
+		if !strings.Contains(prompt, marker) {
+			t.Fatal("saved preference missing from Decisions input")
+		}
+		plan, err := decisions.Decide(ctx, prompt, now, entries)
+		if err == nil {
+			t.Logf("Decisions: %+v", plan)
+			if !slices.Contains(plan.Run, maya.ID) {
+				t.Fatalf("expected Maya's routine email to trigger work: %+v", plan)
+			}
+		}
+		return plan, err
+	}
+	worker := modelFunc(func(ctx context.Context, prompt string, input any) (json.RawMessage, error) {
+		if !strings.Contains(prompt, marker) {
+			t.Fatal("saved preference missing from Codex worker input")
+		}
+		return codex.Complete(ctx, prompt, input)
+	})
+	var output bytes.Buffer
+	notes, err := OpenNotifications(t.TempDir(), &output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err = aloop.New(inbox, standing, time.UTC, triage, worker, aloop.Tool{
+		Name: "notify", Description: "Send the user a text notification", Parameters: []string{"message"}, Effect: true, Run: notes.Send,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inbox.Append(aloop.Entry{ID: "lee", Source: "email", Summary: "From Lee: Routine office update. The green folders arrived."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	status, err := inbox.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(status.Pending) != 1 || status.Pending[0].ID != "lee" || !status.Pending[0].Deferred || status.Effects["notify"] != 1 {
+		t.Fatalf("unexpected signal outcomes: %+v", status)
+	}
+	messages, err := inbox.ChatMessages("", 1)
+	if err != nil || len(messages) != 1 || messages[0].Role != "notification" || !strings.HasPrefix(messages[0].Text, marker) {
+		t.Fatalf("expected a notification with the saved prefix: %+v, %v", messages, err)
+	}
+	if len(messages[0].Sources) != 1 || messages[0].Sources[0].ID != maya.ID || strings.TrimSpace(output.String()) != messages[0].Text {
+		t.Fatalf("unexpected delivered notification: %+v, output=%q", messages[0], output.String())
+	}
+	t.Logf("Delivered notification: %s", messages[0].Text)
 }

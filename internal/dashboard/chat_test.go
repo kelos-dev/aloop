@@ -66,10 +66,10 @@ func TestPrivateChat(t *testing.T) {
 	}
 }
 
-type chatAnswer struct{}
+type chatAnswer string
 
-func (chatAnswer) Complete(context.Context, string, any) (json.RawMessage, error) {
-	return json.RawMessage(`{"answer":"Confirmed."}`), nil
+func (answer chatAnswer) Complete(context.Context, string, any) (json.RawMessage, error) {
+	return json.RawMessage(answer), nil
 }
 
 func TestQueuedAnswersQuoteTheirQuestions(t *testing.T) {
@@ -83,7 +83,7 @@ func TestQueuedAnswersQuoteTheirQuestions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	worker := chatAnswer{}
+	worker := chatAnswer(`{"answer":"Confirmed."}`)
 	a, err := aloop.New(inbox, "Answer questions", time.UTC, aloop.PromptTriage(worker), worker)
 	if err != nil {
 		t.Fatal(err)
@@ -107,5 +107,45 @@ func TestQueuedAnswersQuoteTheirQuestions(t *testing.T) {
 				t.Fatalf("answer %q missing parent quote", m.ID)
 			}
 		}
+	}
+}
+
+func TestChatDisplaysSavedPreferences(t *testing.T) {
+	inbox, err := aloop.OpenInbox(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbox.Close()
+	handler := Handler(inbox, nil, time.UTC, "09:00", "password", nil, nil)
+	render := func(path string, signedIn bool) string {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		if signedIn {
+			r.SetBasicAuth("aloop", "password")
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w.Body.String()
+	}
+	if !strings.Contains(render("/chat", true), "No saved preferences yet") {
+		t.Fatal("missing empty preferences state")
+	}
+	worker := chatAnswer(`{"answer":"Saved.","preference_changes":[{"op":"add","text":"Include <deadlines> in the digest."}]}`)
+	agent, err := aloop.New(inbox, "Manage email", time.UTC, aloop.PromptTriage(worker), worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inbox.SendChat("digest", "Remember my deadline preference.", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	const rule = "Include &lt;deadlines&gt; in the digest."
+	if !strings.Contains(render("/chat", true), rule) {
+		t.Fatal("missing saved rule in private chat")
+	}
+	if strings.Contains(render("/chat", false), rule) || strings.Contains(render("/", false), rule) {
+		t.Fatal("saved rule visible without authentication")
 	}
 }

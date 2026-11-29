@@ -171,7 +171,7 @@ func TestBrowserDeliveryAcrossRestart(t *testing.T) {
 	if calls[a.Endpoint] != 2 || calls[b.Endpoint] != 1 {
 		t.Fatal("accepted or expired delivery was repeated")
 	}
-	worker := chatAnswer{}
+	worker := chatAnswer(`{"answer":"Confirmed."}`)
 	agent, err := aloop.New(inbox, "Answer questions", time.UTC, aloop.PromptTriage(worker), worker)
 	if err != nil {
 		t.Fatal(err)
