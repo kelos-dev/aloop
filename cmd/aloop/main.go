@@ -163,8 +163,12 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 		return errors.New("trailing configuration data")
 	}
 	googleClient := os.Getenv("GOOGLE_OAUTH_CLIENT_JSON")
-	if interval <= 0 || cfg.Inbox == "" || cfg.Timezone == "" || (cfg.Maildir == "" && googleClient == "") {
-		return errors.New("positive poll interval, inbox, timezone and a mail source required")
+	password := os.Getenv("ALOOP_WEB_PASSWORD")
+	if interval <= 0 || cfg.Inbox == "" || cfg.Timezone == "" {
+		return errors.New("positive poll interval, inbox and timezone required")
+	}
+	if cfg.Maildir == "" && googleClient == "" && (cfg.WebListen == "" || password == "") {
+		return errors.New("configure a mail source or a password-protected dashboard for Shortcuts")
 	}
 	zone, err := time.LoadLocation(cfg.Timezone)
 	if err != nil {
@@ -238,7 +242,6 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	if cfg.WebListen != "" {
-		password := os.Getenv("ALOOP_WEB_PASSWORD")
 		var push *dashboard.BrowserPush
 		if cfg.WebPushContact != "" && password != "" {
 			push, err = dashboard.NewBrowserPush(inbox, cfg.WebPushContact, http.DefaultTransport)

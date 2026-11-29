@@ -148,8 +148,10 @@ func (m MailSources) readDoc(ctx context.Context, c aloop.Call) (string, error) 
 
 func Tools(m MailSources, t *Tasks, n *Notifications) []aloop.Tool {
 	tools := []aloop.Tool{
-		{Name: "read_email", Description: "Read the referenced email", Run: m.read},
 		{Name: "notify", Description: "Send the user a text notification", Parameters: []string{"message"}, Effect: true, Run: n.Send},
+	}
+	if m.Maildir != nil || m.Google != nil {
+		tools = append(tools, aloop.Tool{Name: "read_email", Description: "Read the referenced email", Run: m.read})
 	}
 	if m.Google != nil {
 		tools = append(tools, aloop.Tool{Name: "read_google_doc", Description: "Read the text of a Google Doc by its Drive file ID from a document link", Parameters: []string{"id"}, Run: m.readDoc})

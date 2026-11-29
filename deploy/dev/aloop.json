@@ -1,5 +1,5 @@
 {
-  "prompt": "Notify me promptly about urgent email. Ignore advertisements and save routine actionable updates for the daily digest. When the digest is due, send me one notification summarizing pending updates and deadlines. If there are no updates, say so briefly.",
+  "prompt": "Notify me promptly about urgent email and time-sensitive app alerts. Ignore advertisements and save routine actionable updates for the daily digest. When the digest is due, send me one notification summarizing pending updates, deadlines and today's calendar. Use the latest iPhone agenda for that local date. If there are no updates, say so briefly.",
   "maildir": "/var/lib/aloop/Maildir",
   "inbox": "/var/lib/aloop/inbox.db",
   "notifications": "/var/lib/aloop/notifications",

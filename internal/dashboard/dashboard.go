@@ -42,6 +42,8 @@ type view struct {
 	PrivateEnabled                                bool
 	GoogleConfigured, DriveConnected              bool
 	GoogleEmail, GoogleMessage                    string
+	ShortcutsConnected                            bool
+	ShortcutsToken                                string
 }
 
 // Handler serves public totals and password-protected personal content.
@@ -60,7 +62,7 @@ func Handler(inbox *aloop.Inbox, notifications *personal.Notifications, zone *ti
 		panic(err)
 	}
 	mux.Handle("GET /assets/{name}", http.StripPrefix("/assets", http.FileServerFS(assets)))
-	render := func(w http.ResponseWriter, r *http.Request, draft *chatDraft) {
+	render := func(w http.ResponseWriter, r *http.Request, draft *chatDraft, shortcutsToken string) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; worker-src 'self'; manifest-src 'self'; connect-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'")
@@ -102,13 +104,17 @@ func Handler(inbox *aloop.Inbox, notifications *personal.Notifications, zone *ti
 			}
 		}
 		v.Title = map[string]string{"/": "Overview", "/inbox": "Signal inbox", "/notifications": "Notifications", "/chat": "Chat"}[v.Path]
-		if v.Path == "/inbox" && !v.Locked && google != nil {
-			v.GoogleConfigured = true
-			v.GoogleEmail, v.DriveConnected = google.Status()
-			v.GoogleMessage = googleMessage(r.URL.Query().Get("google"))
-		}
 		var err error
-		if !v.Locked {
+		if v.Path == "/inbox" && !v.Locked {
+			v.ShortcutsConnected, err = inbox.ShortcutsConnected()
+			v.ShortcutsToken = shortcutsToken
+			if google != nil {
+				v.GoogleConfigured = true
+				v.GoogleEmail, v.DriveConnected = google.Status()
+				v.GoogleMessage = googleMessage(r.URL.Query().Get("google"))
+			}
+		}
+		if !v.Locked && err == nil {
 			if v.Path == "/chat" {
 				err = v.loadChat(inbox, r.URL.Query())
 				if errors.Is(err, aloop.ErrChatMessage) {
@@ -142,10 +148,11 @@ func Handler(inbox *aloop.Inbox, notifications *personal.Notifications, zone *ti
 		_, _ = buf.WriteTo(w)
 	}
 	registerChat(mux, inbox, auth, func(w http.ResponseWriter, r *http.Request) {
-		render(w, r, &chatDraft{Request: r.PostForm.Get("request"), Message: r.PostForm.Get("message"), Reply: r.PostForm.Get("reply")})
+		render(w, r, &chatDraft{Request: r.PostForm.Get("request"), Message: r.PostForm.Get("message"), Reply: r.PostForm.Get("reply")}, "")
 	})
+	registerShortcuts(mux, auth, func(w http.ResponseWriter, r *http.Request, token string) { render(w, r, nil, token) })
 	for _, pattern := range []string{"GET /{$}", "GET /inbox", "GET /notifications", "GET /chat", "GET /login"} {
-		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { render(w, r, nil) })
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { render(w, r, nil, "") })
 	}
 	return mux
 }
@@ -167,7 +174,12 @@ func (v *view) summarize(s aloop.InboxStatus, filter string) {
 		}
 	}
 	v.Sources = []group{{"Email", "mail", sources["email"]}, {"Daily schedule", "calendar", sources["schedule"]}}
-	if other := v.Pending - sources["email"] - sources["schedule"]; other > 0 {
+	for _, g := range []group{{"iPhone Calendar", "calendar", sources["iphone_calendar"]}, {"App notifications", "bell", sources["app_notification"]}} {
+		if g.Count > 0 {
+			v.Sources = append(v.Sources, g)
+		}
+	}
+	if other := v.Pending - sources["email"] - sources["schedule"] - sources["iphone_calendar"] - sources["app_notification"]; other > 0 {
 		v.Sources = append(v.Sources, group{"Other signals", "signal", other})
 	}
 	for _, count := range s.Effects {

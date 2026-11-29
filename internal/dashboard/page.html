@@ -59,7 +59,7 @@
       <section class="flow" aria-labelledby="flow-title">
         <h2 id="flow-title"><span class="flow-heading-icon"><i aria-hidden="true" class="icon diagram"></i></span> Signal flow</h2>
         <ol class="nodes">
-          <li><span class="node"><i aria-hidden="true" class="icon signal"></i></span><strong>Sources</strong><small>Mail &amp; schedule</small></li>
+          <li><span class="node"><i aria-hidden="true" class="icon signal"></i></span><strong>Sources</strong><small>Connected signals</small></li>
           <li><span class="node"><i aria-hidden="true" class="icon inbox"></i></span><strong>Inbox</strong><small>Durable queue</small></li>
           <li><span class="node decision"><i aria-hidden="true" class="icon split"></i></span><strong>Triage</strong><small>Run, defer or dismiss</small></li>
           <li><span class="node"><i aria-hidden="true" class="icon cpu"></i></span><strong>Worker</strong><small>Registered tools</small></li>
@@ -75,7 +75,7 @@
       </div>
     {{else if eq .Path "/inbox"}}
       {{if .GoogleConfigured}}
-      <section class="panel google" aria-labelledby="gmail-title">
+      <section class="panel connector" aria-labelledby="gmail-title">
         <header><h2 id="gmail-title"><i aria-hidden="true" class="icon mail"></i> Gmail</h2><span class="tag">{{if .GoogleEmail}}Connected{{else}}Not connected{{end}}</span></header>
         <p>{{if .GoogleEmail}}{{.GoogleEmail}} · {{if .DriveConnected}}Gmail and Google Docs{{else}}Gmail only{{end}}{{else}}Connect your inbox so aloop can review incoming mail.{{end}}</p>
         <form method="post" action="/oauth/google/connect">
@@ -84,15 +84,31 @@
         </form>
         {{if .GoogleMessage}}<p role="status">{{.GoogleMessage}}</p>{{end}}
       </section>{{else}}
-      <section class="panel google"><header><h2><i aria-hidden="true" class="icon mail"></i> Gmail</h2></header><p>Configure a Google OAuth web client to enable account connection.</p></section>{{end}}
+      <section class="panel connector"><header><h2><i aria-hidden="true" class="icon mail"></i> Gmail</h2></header><p>Configure a Google OAuth web client to enable account connection.</p></section>{{end}}
+      <section id="shortcuts" class="panel connector" aria-labelledby="shortcuts-title">
+        <header><h2 id="shortcuts-title"><i aria-hidden="true" class="icon signal"></i> Apple Shortcuts</h2><span class="tag">{{if .ShortcutsConnected}}Token active{{else}}Not connected{{end}}</span></header>
+        <p>Send a calendar agenda or selected app alerts from your iPhone. <a href="https://github.com/kelos-dev/aloop/blob/main/docs/apple-shortcuts.md" rel="noreferrer">iPhone setup guide</a></p>
+        {{if .ShortcutsToken}}<label for="shortcuts-token">Copy this token now. It is shown only once.</label>
+        <input class="token" id="shortcuts-token" type="text" value="{{.ShortcutsToken}}" readonly autocomplete="off" spellcheck="false">{{end}}
+        <form method="post" action="/inbox#shortcuts">
+          {{if .ShortcutsConnected}}<button name="shortcuts" value="disconnect">Revoke token</button>{{else}}<button name="shortcuts" value="connect">Create Shortcuts token</button>{{end}}
+        </form>
+      </section>
       <div class="filters" aria-label="Filter signals">
         <a href="/inbox" {{if eq .Filter ""}}aria-current="true"{{end}}>All <b>{{.Pending}}</b></a>
         <a href="/inbox?state=pending" {{if eq .Filter "pending"}}aria-current="true"{{end}}>Pending</a>
         <a href="/inbox?state=deferred" {{if eq .Filter "deferred"}}aria-current="true"{{end}}>Deferred <b>{{.Deferred}}</b></a>
       </div>
       {{if .Signals}}<section class="panel feed" aria-label="Signals">{{range .Signals}}
-        <article><div class="item-head"><span class="item-source"><i aria-hidden="true" class="icon {{if eq .Source "email"}}mail{{else}}signal{{end}}"></i>{{.Source}}</span><span class="tag">{{if .Deferred}}Deferred{{else}}Pending{{end}}</span></div><p>{{.Summary}}</p>{{if and .Deferred (not .Until.IsZero)}}<small>Wake at {{(.Until.In $.Location).Format "02 Jan 2006, 15:04 MST"}}</small>{{end}}</article>
-      {{end}}</section>{{else}}<section class="panel empty"><span class="empty-symbol"><i aria-hidden="true" class="icon inbox"></i></span><h2>No signals in this view</h2><p>Incoming mail and scheduled signals appear here while awaiting a decision.</p></section>{{end}}
+        <article>
+          <div class="item-head"><span class="item-source">
+            {{if eq .Source "iphone_calendar"}}<i aria-hidden="true" class="icon calendar"></i>iPhone Calendar
+            {{else if eq .Source "app_notification"}}<i aria-hidden="true" class="icon bell"></i>App notification
+            {{else}}<i aria-hidden="true" class="icon {{if eq .Source "email"}}mail{{else}}signal{{end}}"></i>{{.Source}}{{end}}
+          </span><span class="tag">{{if .Deferred}}Deferred{{else}}Pending{{end}}</span></div>
+          <p>{{.Summary}}</p>{{if and .Deferred (not .Until.IsZero)}}<small>Wake at {{(.Until.In $.Location).Format "02 Jan 2006, 15:04 MST"}}</small>{{end}}
+        </article>
+      {{end}}</section>{{else}}<section class="panel empty"><span class="empty-symbol"><i aria-hidden="true" class="icon inbox"></i></span><h2>No signals in this view</h2><p>Signals appear here while awaiting a decision.</p></section>{{end}}
     {{else if eq .Path "/chat"}}
       {{if .Older}}<a class="history-link" href="/chat?before={{.Older}}">Earlier messages</a>{{end}}
       <section id="conversation" class="conversation" role="log" aria-label="Conversation" aria-relevant="additions">

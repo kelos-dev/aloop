@@ -21,7 +21,7 @@ test: ## Run unit and component tests.
 	go test $(TEST_FLAGS) -skip '^TestE2E' ./...
 
 test-e2e: ## Run end-to-end scenarios using local fixtures.
-	go test $(TEST_FLAGS) -count=1 -v -run '^TestE2E' ./cmd/aloop ./internal/personal
+	go test $(TEST_FLAGS) -count=1 -v -run '^TestE2E' ./cmd/aloop ./internal/personal ./internal/dashboard
 
 image: ## Build and load the container image, or publish it with PUSH=true.
 	@set -e; for platform in $(subst $(comma), ,$(IMAGE_PLATFORMS)); do \
