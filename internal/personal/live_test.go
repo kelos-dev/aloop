@@ -274,9 +274,9 @@ func TestE2ELiveChatPreference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent, err = aloop.New(inbox, standing, time.UTC, triage, worker, aloop.Tool{
-		Name: "notify", Description: "Send the user a text notification", Parameters: []string{"message"}, Effect: true, Run: notes.Send,
-	})
+	agent, err = aloop.New(inbox, standing, time.UTC, triage, worker, aloop.ToolSpec{
+		Name: "notify", Description: "Send the user a text notification", Parameters: []string{"message"}, Effect: true,
+	}.Bind(notes.Send))
 	if err != nil {
 		t.Fatal(err)
 	}

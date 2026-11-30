@@ -1,4 +1,4 @@
-package dashboard
+package console
 
 import (
 	"net/http"
@@ -43,7 +43,7 @@ func TestRememberedSignIn(t *testing.T) {
 	if err := inbox.ImportNotification("sample", "Original notification", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	handler := Handler(inbox, nil, time.UTC, "09:00", "my password", nil, nil)
+	handler := testConsole(t, inbox, Config{Password: "my password"})
 	target := "/chat?reply=note%3Asample"
 	start := sessionRequest(handler, "GET", target, nil, nil, "")
 	if start.Code != 303 || start.Header().Get("WWW-Authenticate") != "" {
@@ -86,7 +86,7 @@ func TestRememberedSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	inbox = open()
-	handler = Handler(inbox, nil, time.UTC, "09:00", "my password", nil, nil)
+	handler = testConsole(t, inbox, Config{Password: "my password"})
 	page := sessionRequest(handler, "GET", target, nil, remembered, "")
 	if page.Code != 200 || !strings.Contains(page.Body.String(), "Original notification") || !strings.Contains(page.Body.String(), "Sign out") {
 		t.Fatal("did not restore the notification after restart")
@@ -113,7 +113,7 @@ func TestRememberedSignIn(t *testing.T) {
 		t.Fatal("revoked another device")
 	}
 	for _, password := range []string{"replacement", ""} {
-		h := Handler(inbox, nil, time.UTC, "09:00", password, nil, nil)
+		h := testConsole(t, inbox, Config{Password: password})
 		w := sessionRequest(h, "GET", target, nil, temporary, "")
 		if w.Code == 200 || strings.Contains(w.Body.String(), "Original notification") {
 			t.Fatal("session survived password rotation or disabling the dashboard")
@@ -151,7 +151,7 @@ func TestSignInAndSendAfterRevocation(t *testing.T) {
 	if err := inbox.ImportNotification("original", original, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	handler := Handler(inbox, nil, time.UTC, "09:00", "password", nil, nil)
+	handler := testConsole(t, inbox, Config{Password: "password"})
 	session := sessionRequest(handler, "POST", "/login", url.Values{"password": {"password"}}, nil, "").Result().Cookies()[0]
 	sessionRequest(handler, "POST", "/logout", nil, session, "")
 	draft := url.Values{"request": {"saved-turn"}, "reply": {"note:original"}, "message": {"Please explain <this>."}}

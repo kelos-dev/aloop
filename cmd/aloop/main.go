@@ -19,7 +19,7 @@ import (
 
 	"github.com/kelos-dev/aloop"
 	"github.com/kelos-dev/aloop/backend"
-	"github.com/kelos-dev/aloop/internal/dashboard"
+	"github.com/kelos-dev/aloop/console"
 	"github.com/kelos-dev/aloop/internal/personal"
 )
 
@@ -220,38 +220,48 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 	if err != nil {
 		return err
 	}
-	collect := func() error {
-		var mail []aloop.Entry
-		var mailErr, googleErr error
-		if m != nil {
-			mail, mailErr = m.Collect(ctx, inbox)
-		}
-		if account := google.Current(); account != nil {
-			googleErr = account.Collect(ctx, inbox)
-		}
-		batch := append(mail, personal.Daily(time.Now().In(zone), at.Hour(), at.Minute())...)
-		return errors.Join(mailErr, googleErr, inbox.Append(batch...))
+	var sources []aloop.SignalSource
+	if google != nil {
+		sources = append(sources, google)
 	}
+	sources = append(sources, aloop.SignalSourceFunc(func(ctx context.Context, sink aloop.SignalSink) error {
+		var mail []aloop.Entry
+		var err error
+		if m != nil {
+			mail, err = m.Collect(ctx, sink)
+		}
+		// Deliver local mail and its digest timer in the same snapshot.
+		batch := append(mail, personal.Daily(time.Now().In(zone), at.Hour(), at.Minute())...)
+		return errors.Join(err, sink.Append(batch...))
+	}))
 	if once {
-		return errors.Join(collect(), agent.RunOnce(ctx))
+		return agent.RunOnce(ctx, sources...)
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	if cfg.WebListen != "" {
 		password := os.Getenv("ALOOP_WEB_PASSWORD")
-		var push *dashboard.BrowserPush
+		var push *console.BrowserPush
 		if cfg.WebPushContact != "" && password != "" {
-			push, err = dashboard.NewBrowserPush(inbox, cfg.WebPushContact, http.DefaultTransport)
+			push, err = console.NewBrowserPush(inbox, cfg.WebPushContact, http.DefaultTransport)
 			if err != nil {
 				return err
 			}
+		}
+		web := console.Config{Location: zone, DailyAt: cfg.DailyAt, Password: password, BrowserPush: push}
+		if google != nil {
+			web.Google = google
+		}
+		handler, err := console.New(inbox, web)
+		if err != nil {
+			return err
 		}
 		listener, err := net.Listen("tcp", cfg.WebListen)
 		if err != nil {
 			return err
 		}
 		server := &http.Server{
-			Handler:           dashboard.Handler(inbox, notifications, zone, cfg.DailyAt, password, google, push),
+			Handler:           handler,
 			ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute,
 		}
 		defer func() {
@@ -276,28 +286,8 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 		}
 		slog.Info("Dashboard listening", "address", listener.Addr())
 	}
-	if err := collect(); err != nil {
-		slog.Error("Signal collection failed", "error", err)
-	}
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if err := collect(); err != nil {
-					slog.Error("Signal collection failed", "error", err)
-				}
-			}
-		}
-	}()
-	err = agent.Run(ctx, interval)
+	err = agent.Run(ctx, interval, sources...)
 	cancel(err)
-	<-stopped
 	return context.Cause(ctx)
 }
 

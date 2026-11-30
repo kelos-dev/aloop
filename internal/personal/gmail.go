@@ -44,7 +44,7 @@ func gmailCursor(history string, since int64) string {
 
 // Collect starts at the current inbox position. An expired history ID is recovered
 // by listing inbox mail received since the last successful poll that advanced it.
-func (g *Google) Collect(ctx context.Context, inbox *aloop.Inbox) error {
+func (g *Google) Collect(ctx context.Context, inbox aloop.SignalSink) error {
 	started := time.Now().Unix()
 	profile, err := g.profile(ctx)
 	if err != nil {
@@ -77,7 +77,7 @@ func (g *Google) Collect(ctx context.Context, inbox *aloop.Inbox) error {
 	return inbox.AppendWithCursor(source, gmailCursor(profile.HistoryID, started), batch...)
 }
 
-func (g *Google) collectPages(ctx context.Context, inbox *aloop.Inbox, source, path string, query url.Values) ([]aloop.Entry, error) {
+func (g *Google) collectPages(ctx context.Context, inbox aloop.SignalSink, source, path string, query url.Values) ([]aloop.Entry, error) {
 	var batch []aloop.Entry
 	seen := make(map[string]bool)
 	for {

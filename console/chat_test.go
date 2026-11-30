@@ -1,4 +1,4 @@
-package dashboard
+package console
 
 import (
 	"context"
@@ -23,7 +23,7 @@ func TestPrivateChat(t *testing.T) {
 	if err = inbox.ImportNotification("seed", "Private <mail>", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	handler := Handler(inbox, nil, time.UTC, "09:00", "password", nil, nil)
+	handler := testConsole(t, inbox, Config{Password: "password"})
 	request := func(method, path string, auth bool, origin string, form url.Values) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, "https://aloop.example"+path, strings.NewReader(form.Encode()))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -116,7 +116,7 @@ func TestChatDisplaysSavedPreferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer inbox.Close()
-	handler := Handler(inbox, nil, time.UTC, "09:00", "password", nil, nil)
+	handler := testConsole(t, inbox, Config{Password: "password"})
 	render := func(path string, signedIn bool) string {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodGet, path, nil)

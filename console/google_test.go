@@ -1,4 +1,4 @@
-package dashboard
+package console
 
 import (
 	"fmt"
@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/kelos-dev/aloop"
 	"github.com/kelos-dev/aloop/internal/personal"
@@ -65,7 +64,7 @@ func TestDashboardGoogleConsent(t *testing.T) {
 		return g
 	}
 	connection := open()
-	handler := Handler(inbox, nil, time.UTC, "09:00", "test", connection, nil)
+	handler := testConsole(t, inbox, Config{Password: "test", Google: connection})
 	signIn := sessionRequest(handler, "POST", "/login", url.Values{"password": {"test"}}, nil, "")
 	if signIn.Code != http.StatusSeeOther || len(signIn.Result().Cookies()) != 1 {
 		t.Fatal("expected a dashboard session for Google consent")

@@ -1,4 +1,4 @@
-package dashboard
+package console
 
 import (
 	"io"
@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/kelos-dev/aloop"
 	"github.com/kelos-dev/aloop/internal/personal"
@@ -36,6 +35,9 @@ func TestDashboardViews(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".pending-test"), []byte("unpublished"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if err := notes.ImportChat(inbox); err != nil {
+		t.Fatal(err)
+	}
 	for _, tt := range []struct {
 		path, password, supplied string
 		code                     int
@@ -52,7 +54,7 @@ func TestDashboardViews(t *testing.T) {
 		{"/unknown", "", "", 404, "404", "Agent overview"},
 	} {
 		t.Run(tt.path+"/"+tt.supplied, func(t *testing.T) {
-			handler := Handler(inbox, notes, time.UTC, "09:00", tt.password, nil, nil)
+			handler := testConsole(t, inbox, Config{Password: tt.password})
 			request := httptest.NewRequest(http.MethodGet, tt.path, nil)
 			if tt.supplied != "" {
 				request.SetBasicAuth("aloop", tt.supplied)
@@ -68,4 +70,13 @@ func TestDashboardViews(t *testing.T) {
 			}
 		})
 	}
+}
+
+func testConsole(t *testing.T, inbox *aloop.Inbox, cfg Config) http.Handler {
+	t.Helper()
+	handler, err := New(inbox, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return handler
 }

@@ -102,7 +102,7 @@ func parseMail(r io.Reader) (mailMessage, error) {
 }
 
 // Collect reads stable Maildir filenames. The same key survives a new-to-cur move.
-func (m *Maildir) Collect(ctx context.Context, inbox *aloop.Inbox) ([]aloop.Entry, error) {
+func (m *Maildir) Collect(ctx context.Context, inbox aloop.SignalSink) ([]aloop.Entry, error) {
 	var out []aloop.Entry
 	var errs []error
 	for _, dir := range []string{"new", "cur"} {
