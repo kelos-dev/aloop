@@ -91,6 +91,13 @@ func (g *GoogleConnection) Current() *Google {
 	return g.current.Load()
 }
 
+func (g *GoogleConnection) Collect(ctx context.Context, sink aloop.SignalSink) error {
+	if account := g.Current(); account != nil {
+		return account.Collect(ctx, sink)
+	}
+	return nil
+}
+
 func (g *GoogleConnection) Status() (string, bool) {
 	if account := g.Current(); account != nil {
 		return account.email, account.drive

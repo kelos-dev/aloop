@@ -63,10 +63,10 @@ func TestChatPreferenceLifecycle(t *testing.T) {
 		})
 	}
 	calls := 0
-	notify := Tool{Name: "notify", Parameters: []string{"message"}, Effect: true, Run: func(context.Context, Call) (string, error) {
+	notify := ToolSpec{Name: "notify", Parameters: []string{"message"}, Effect: true}.Bind(func(context.Context, Call) (string, error) {
 		calls++
 		return "sent", nil
-	}}
+	})
 	run(checkPrompt(replies(t, `{"run":["first"]}`)), checkPrompt(replies(t,
 		`{"tool":"notify","entry":"first","args":{"message":"Email from Maya."}}`,
 		`{"done":["first"]}`)), notify)

@@ -34,7 +34,7 @@ func TestDeferredRetryAfterRestart(t *testing.T) {
 	}
 	ctx := t.Context()
 	writes := 0
-	task := Tool{Name: "create", Effect: true, Parameters: []string{"title"}, Run: func(context.Context, Call) (string, error) { writes++; return "T17", nil }}
+	task := ToolSpec{Name: "create", Effect: true, Parameters: []string{"title"}}.Bind(func(context.Context, Call) (string, error) { writes++; return "T17", nil })
 	triage := replies(t, `{"defer":[{"id":"mail"}]}`, `{"run":["mail"],"dismiss":["timer"]}`)
 	call := `{"entry":"mail","tool":"create","args":{"title":"Report"}}`
 	a, err := New(inbox, "Manage tasks", time.UTC, PromptTriage(triage), replies(t, call, "invalid"), task)
@@ -196,7 +196,7 @@ func TestWorkerRejectsInvalidCalls(t *testing.T) {
 			if err = in.Append(Entry{ID: "E", Source: "test", Summary: "event"}); err != nil {
 				t.Fatal(err)
 			}
-			tool := Tool{Name: "notify", Parameters: []string{"message"}, Run: func(context.Context, Call) (string, error) { t.Fatal("invalid call reached the tool"); return "", nil }}
+			tool := ToolSpec{Name: "notify", Parameters: []string{"message"}}.Bind(func(context.Context, Call) (string, error) { t.Fatal("invalid call reached the tool"); return "", nil })
 			a, err := New(in, "standing prompt", time.UTC, PromptTriage(replies(t, `{"run":["E"]}`)), replies(t, reply), tool)
 			if err != nil {
 				t.Fatal(err)
@@ -221,7 +221,7 @@ func TestWorkerCanSettleOtherEntriesAfterToolError(t *testing.T) {
 	if err := inbox.Append(Entry{ID: "mail", Source: "email", Summary: "Archived mail"}, Entry{ID: "timer", Source: "clock", Summary: "Daily digest"}); err != nil {
 		t.Fatal(err)
 	}
-	read := Tool{Name: "read", Run: func(context.Context, Call) (string, error) { return "", ToolError("email was archived") }}
+	read := ToolSpec{Name: "read"}.Bind(func(context.Context, Call) (string, error) { return "", ToolError("email was archived") })
 	seen := false
 	worker := modelFunc(func(_ context.Context, _ string, input any) (json.RawMessage, error) {
 		history := input.(map[string]any)["history"].([]observation)

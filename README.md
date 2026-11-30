@@ -74,7 +74,7 @@ User messages go directly to the same worker that handles signals. Messages and 
 
 To set a standing preference, say “From now on, notify me immediately about Maya’s email.” Open **Chat → Saved preferences** to see the active rules. Ask “Forget the rule about Maya” to remove one. aloop stores each change with its chat acknowledgment in the inbox database. Chat receives the active rules on each turn. Inbox triage and the worker share the same rules for each batch, including after a restart.
 
-A notification tied to an email keeps its source reference. A digest can cite multiple email entries through the worker's `email_sources` field. Existing notifications are imported on first startup. An earlier email notification can recover its source from its effect receipt; an earlier timer-only digest has only its saved text.
+A notification keeps the entry that triggered it, including its source reference. A digest can cite multiple email entries through the worker's `email_sources` field. Existing notifications are imported on first startup. An earlier email notification can recover its source from its effect receipt; an earlier timer-only digest has only its saved text.
 
 ### Configure triage and the worker
 
@@ -96,22 +96,108 @@ aloop checks tool names, arguments, and inbox IDs before dispatching calls. The 
 
 ## Build an agent
 
-Open one inbox with `aloop.OpenInbox(path)`. Construct the agent with `aloop.New(inbox, standingPrompt, location, decisions.Decide, workerModel, tools...)`. Start `agent.Run(ctx, retryInterval)` and let signal producers append entries concurrently. Continuous mode coalesces arrivals for up to 200 milliseconds before taking its snapshot. A producer can also group related signals in one atomic append.
+Implement `aloop.SignalSource` to publish occurrences and `aloop.Tool` to give the worker an action. Both interfaces live in the root Go package. For example, a deployment monitor can deliver a signal when a deployment completes and expose a tool that reads its logs.
 
 ```go
-err := inbox.Append(
-    aloop.Entry{ID: "mail:E42", Source: "email", Ref: "E42", Summary: "Maya moved the expense report deadline to Monday"},
-    aloop.Entry{ID: "digest:2026-11-26", Source: "schedule", Ref: "2026-11-26", Summary: "Daily digest due"},
+type deployments struct {
+    client *Client // application's deployment API client
+}
+
+func (d deployments) Collect(ctx context.Context, sink aloop.SignalSink) error {
+    cursor, err := sink.Cursor("deployments")
+    if err != nil {
+        return err
+    }
+    events, next, err := d.client.CompletedSince(ctx, cursor)
+    if err != nil || next == "" {
+        return err
+    }
+    var entries []aloop.Entry
+    for _, event := range events {
+        entries = append(entries, aloop.Entry{
+            ID: "deployment:" + event.ID, Source: "deployment",
+            Ref: event.ID, Summary: event.Summary,
+        })
+    }
+    return sink.AppendWithCursor("deployments", next, entries...)
+}
+
+func (d deployments) Spec() aloop.ToolSpec {
+    return aloop.ToolSpec{Name: "read_logs", Description: "Read logs for the referenced deployment"}
+}
+
+func (d deployments) Run(ctx context.Context, call aloop.Call) (string, error) {
+    if call.Entry.Source != "deployment" {
+        return "", aloop.ToolError("read_logs requires a deployment entry")
+    }
+    return d.client.Logs(ctx, call.Entry.Ref)
+}
+```
+
+Register tools when constructing the agent and pass sources to the run method. A source and a tool can be independent types or share a client as in this example.
+
+```go
+d := deployments{client: client}
+agent, err := aloop.New(inbox, standingPrompt, location, triage, worker, aloop.ChatRead(d))
+if err != nil {
+    return err
+}
+return agent.Run(ctx, 30*time.Second, d)
+```
+
+Open the inbox with `aloop.OpenInbox(path)`. Use `agent.RunOnce(ctx, d)` to collect and process one snapshot. Continuous mode polls sources in order at startup and on each interval. A failing source can return its error while other sources and the worker continue. Webhook handlers and other push producers can call `inbox.Append(entries...)` directly. The worker coalesces arrivals for up to 200 milliseconds.
+
+Give each occurrence a stable, source-qualified ID. Use `Append` to deliver related entries as a batch or `AppendWithCursor` to commit the batch and its checkpoint atomically. Within a tool spec, each parameter names a required string argument. Set `Effect: true` for a user-visible action, use `Call.Key` as the destination's idempotency key, and return a compact receipt.
+
+For function-based integrations, wrap a collector in `aloop.SignalSourceFunc` or bind a tool handler with `aloop.ToolSpec{Name: "read_logs", Description: "Read deployment logs"}.Bind(readLogs)`. To migrate a tool struct literal, move its metadata into `ToolSpec` and pass its `Run` function to `Bind`.
+
+At registration, wrap each tool you want chat to use in `aloop.ChatRead(tool)`. In the example, a user can reply to a deployment notification with “Show me the logs” and chat can call `read_logs` on that deployment. Plain registrations remain available to the signal worker. The constructor rejects a chat read declared with `Effect: true`.
+
+Custom model backends can request a chat read with the same `tool`, `entry`, and `args` fields used by the signal worker. Chat supplies a `tools` catalog and a `read_results` list containing the calls and their results or recoverable errors.
+
+An effect named `notify` records its `message` argument and the triggering entry in chat. A direct reply can read only source entries attached to its target. A standalone question can use sources in the recent conversation. Chat validates required string arguments before calling the tool. Read implementations should use `Call.Entry.Ref` to locate the record and keep any arguments scoped to that record. The bundled personal agent opts in its `read_email` tool.
+
+### Publish a notification
+
+Call `inbox.PublishNotification(key, message, sources...)` from your application or an effect tool to add a message to the console feed and chat. Pass the entries a reply may reference. You can also publish a message without sources.
+
+```go
+announce := aloop.ToolSpec{Name: "announce_deployment", Effect: true}.Bind(
+    func(ctx context.Context, call aloop.Call) (string, error) {
+        err := inbox.PublishNotification(call.Key, "Deployment completed.", call.Entry)
+        return call.Key, err
+    },
 )
 ```
 
-Use a stable, source-qualified ID per occurrence. A later reply gets its own ID. Supply a tool's name, description, required text parameters and Go function in an `aloop.Tool`. Read tools can fetch current data using the event reference. Register a tool with `Effect: true` for a user-visible action. Return a compact external reference from effect tools and use `Call.Key` as the destination's idempotency key. The personal agent under `internal/personal` demonstrates both kinds of tools.
+Use a stable key per notification. Retrying with the same message and ordered entries preserves the original publication and reply thread, including after a restart. Reusing a key with different content returns an error. If your tool also delivers to an external service, pass its idempotency key to that service separately.
+
+### Serve the bundled console
+
+Import `github.com/kelos-dev/aloop/console` and give it the same open `*aloop.Inbox` as your agent. Run your agent and HTTP server concurrently. In the HTTP server, use the console as the root handler:
+
+```go
+handler, err := console.New(inbox, console.Config{
+    Location: location,
+    Password: password,
+})
+if err != nil {
+    return err
+}
+server := &http.Server{
+    Addr: "127.0.0.1:8080", Handler: handler,
+    ReadHeaderTimeout: 5 * time.Second,
+}
+return server.ListenAndServe()
+```
+
+The console embeds its assets and reads signals, chat, preferences, and notifications from the inbox. Submitting a chat message wakes the agent. The overview is public. Set `Password` to enable the private pages. Use HTTPS or localhost for sign-in. Your application owns server shutdown and closes the inbox after both the server and the agent stop.
 
 ## Scheduling and recovery
 
 - If triage selects no work, aloop settles its dismissals and deferrals. If any entry needs work, the worker receives the whole snapshot and the recommendations. It resolves every entry so a timer and the records needed for its digest can be handled together. Deferred entries stay pending until another signal or a specified time makes the inbox eligible again. Deferring an entry again without specifying a new time preserves a wake time still outstanding at the start of the run. Duplicate delivery of a handled entry does not wake the agent.
 - The worker can use multiple tools before reporting which entries are done or deferred. Only IDs from the worker's batch can be resolved. A single worker runs at a time and has a limit of 32 model steps per run.
-- The local bbolt database stores pending summaries and references, source cursors, received IDs, and effect receipts. It also retains the private chat transcript, including notification text, user questions, assistant answers, and source-email references and summaries for handled signals. Original emails, documents, and tasks remain in their source systems. A tool read is transient, but any passage quoted in a notification or answer persists with the transcript.
+- The local bbolt database stores pending summaries and references, source cursors, received IDs, and effect receipts. It also retains the private chat transcript, including notification text, user questions, assistant answers, and source entry references and summaries for handled signals. Original emails, documents, and tasks remain in their source systems. A tool read is transient, but any passage quoted in a notification or answer persists with the transcript.
 - Each effect tool may act once per entry. Retrying the same call returns its saved result. A conflicting call fails. A destination that honors the stable operation key also covers the crash window between a successful external write and the local receipt.
 - Tools can return an `aloop.ToolError` with an actionable message that is safe for the worker to see. The worker can recover or defer the affected entry and continue other work. Model, storage and other unhandled errors leave unfinished entries pending. Continuous mode retries on the next wake or poll. One-shot mode reports the error and exits.
 

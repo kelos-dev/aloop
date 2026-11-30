@@ -20,18 +20,18 @@ func TestDigestReplyUsesCitedEmails(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := 0
-	notify := Tool{Name: "notify", Effect: true, Parameters: []string{"message"}, Run: func(context.Context, Call) (string, error) { calls++; return "file", nil }}
-	read := Tool{Name: "read_email", Run: func(_ context.Context, c Call) (string, error) {
+	notify := ToolSpec{Name: "notify", Effect: true, Parameters: []string{"message"}}.Bind(func(context.Context, Call) (string, error) { calls++; return "file", nil })
+	read := ToolSpec{Name: "read_email"}.Bind(func(_ context.Context, c Call) (string, error) {
 		if c.Entry.Ref != "ref-a" {
 			t.Fatalf("accessed unrelated message: %v", c.Entry)
 		}
 		return "Tuesday at 10:30", nil
-	}}
+	})
 	worker := replies(t,
 		`{"tool":"notify","entry":"daily","email_sources":["a"],"args":{"message":"Maya moved the design review."}}`,
 		`{"done":["a","b","daily"]}`,
-		`{"read_email":"b"}`, `{"read_email":"a"}`, `{"answer":"Tuesday at 10:30"}`)
-	a, err := New(inbox, "Manage mail", time.UTC, PromptTriage(replies(t, `{"run":["daily"],"dismiss":["b"],"defer":[{"id":"a"}]}`)), worker, notify, read)
+		`{"tool":"read_email","entry":"b"}`, `{"tool":"read_email","entry":"a"}`, `{"answer":"Tuesday at 10:30"}`)
+	a, err := New(inbox, "Manage mail", time.UTC, PromptTriage(replies(t, `{"run":["daily"],"dismiss":["b"],"defer":[{"id":"a"}]}`)), worker, notify, ChatRead(read))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestDigestReplyUsesCitedEmails(t *testing.T) {
 		t.Fatal(err)
 	}
 	thread, err := inbox.ChatMessages("", 10)
-	if err != nil || calls != 1 || len(thread) != 1 || len(thread[0].Sources) != 1 || thread[0].Sources[0].ID != "a" {
+	if err != nil || calls != 1 || len(thread) != 1 || len(thread[0].Sources) != 2 || thread[0].Sources[0].ID != "daily" || thread[0].Sources[1].ID != "a" {
 		t.Fatalf("digest sources: %#v %v", thread, err)
 	}
 	if err = inbox.SendChat("one", "When?", thread[0].ID); err != nil {
@@ -129,5 +129,99 @@ func TestQueuedChatTurnsSeePreviousAnswer(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("handled %d questions", calls)
+	}
+}
+
+func TestRecentNotifications(t *testing.T) {
+	inbox, err := OpenInbox(filepath.Join(t.TempDir(), "inbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbox.Close()
+	for _, key := range []string{"one", "two", "three"} {
+		if err := inbox.ImportNotification(key, "Reading "+key, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if err := inbox.SendChat(key, "A question", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := inbox.RecentNotifications(2)
+	if err != nil || len(got) != 2 || got[0].Key != "three" || got[1].Key != "two" || got[0].Message != "Reading three" {
+		t.Fatalf("notifications %+v, error %v", got, err)
+	}
+}
+
+func TestChatReadSelection(t *testing.T) {
+	inbox, err := OpenInbox(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbox.Close()
+	neverCall := func(context.Context, Call) (string, error) {
+		t.Fatal("unauthorized tool call")
+		return "", nil
+	}
+	write := ToolSpec{Name: "write", Effect: true}.Bind(neverCall)
+	triage := PromptTriage(replies(t))
+	if _, err := New(inbox, "test", time.UTC, triage, replies(t), ChatRead(write)); err == nil {
+		t.Fatal("accepted effect tool for chat")
+	}
+	read := ToolSpec{Name: "read", Parameters: []string{"part"}}.Bind(func(_ context.Context, c Call) (string, error) {
+		return c.Args["part"], nil
+	})
+	mail := ToolSpec{Name: "read_email"}.Bind(neverCall)
+	agent, err := New(inbox, "test", time.UTC, triage, replies(t), ChatRead(read), mail, write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources := map[string]Entry{"event": {ID: "event"}}
+	for _, c := range []toolCall{
+		{Tool: "read_email", Entry: "event"},
+		{Tool: "write", Entry: "event"},
+		{Tool: "read", Entry: "unrelated", Args: map[string]string{"part": "one"}},
+		{Tool: "read", Entry: "event", Args: map[string]string{"other": "one"}},
+	} {
+		if _, err := agent.readChat(t.Context(), c, sources); err == nil {
+			t.Fatalf("accepted chat call %+v", c)
+		}
+	}
+}
+
+func TestPublishNotificationReplay(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	inbox, err := OpenInbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := Entry{ID: "release:42", Source: "release", Summary: "Published"}
+	const key = "release:42/published"
+	if err := inbox.PublishNotification(key, "Ready", source); err != nil {
+		t.Fatal(err)
+	}
+	first, err := inbox.ChatMessage("note:" + key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	inbox, err = OpenInbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbox.Close()
+	if err := inbox.PublishNotification(key, "Ready", source); err != nil {
+		t.Fatal(err)
+	}
+	if err := inbox.PublishNotification(key, "Different", source); err == nil {
+		t.Fatal("accepted conflicting text")
+	}
+	if err := inbox.PublishNotification(key, "Ready"); err == nil {
+		t.Fatal("accepted conflicting sources")
+	}
+	notes, err := inbox.RecentNotifications(10)
+	if err != nil || len(notes) != 1 || notes[0].Key != key || !notes[0].Sent.Equal(first.Sent) {
+		t.Fatalf("notifications %+v, error %v", notes, err)
 	}
 }

@@ -21,16 +21,10 @@ type Notifications struct {
 	output io.Writer
 }
 
-type Notification struct {
-	Key     string
-	Sent    time.Time
-	Message string
-}
-
 var notificationName = regexp.MustCompile(`^[0-9a-f]{64}\.txt$`)
 
 // Recent reads the newest published notifications from the durable outbox.
-func (n *Notifications) Recent(limit int) ([]Notification, error) {
+func (n *Notifications) Recent(limit int) ([]aloop.Notification, error) {
 	entries, err := os.ReadDir(n.dir)
 	if err != nil {
 		return nil, err
@@ -47,13 +41,13 @@ func (n *Notifications) Recent(limit int) ([]Notification, error) {
 		files = append(files, info)
 	}
 	sort.SliceStable(files, func(i, j int) bool { return files[i].ModTime().After(files[j].ModTime()) })
-	var messages []Notification
+	var messages []aloop.Notification
 	for _, file := range files[:min(len(files), max(limit, 0))] {
 		data, err := os.ReadFile(filepath.Join(n.dir, file.Name()))
 		if err != nil {
 			return nil, err
 		}
-		messages = append(messages, Notification{Key: strings.TrimSuffix(file.Name(), ".txt"), Sent: file.ModTime(), Message: strings.TrimSuffix(string(data), "\n")})
+		messages = append(messages, aloop.Notification{Key: strings.TrimSuffix(file.Name(), ".txt"), Sent: file.ModTime(), Message: strings.TrimSuffix(string(data), "\n")})
 	}
 	return messages, nil
 }
@@ -148,19 +142,19 @@ func (m MailSources) readDoc(ctx context.Context, c aloop.Call) (string, error) 
 
 func Tools(m MailSources, t *Tasks, n *Notifications) []aloop.Tool {
 	tools := []aloop.Tool{
-		{Name: "read_email", Description: "Read the referenced email", Run: m.read},
-		{Name: "notify", Description: "Send the user a text notification", Parameters: []string{"message"}, Effect: true, Run: n.Send},
+		aloop.ChatRead(aloop.ToolSpec{Name: "read_email", Description: "Read the referenced email"}.Bind(m.read)),
+		aloop.ToolSpec{Name: "notify", Description: "Send the user a text notification", Parameters: []string{"message"}, Effect: true}.Bind(n.Send),
 	}
 	if m.Google != nil {
-		tools = append(tools, aloop.Tool{Name: "read_google_doc", Description: "Read the text of a Google Doc by its Drive file ID from a document link", Parameters: []string{"id"}, Run: m.readDoc})
+		tools = append(tools, aloop.ToolSpec{Name: "read_google_doc", Description: "Read the text of a Google Doc by its Drive file ID from a document link", Parameters: []string{"id"}}.Bind(m.readDoc))
 	}
 	if t == nil {
 		return tools
 	}
 	return append(tools, []aloop.Tool{
-		{Name: "list_tasks", Description: "List current open tasks with IDs and due dates", Run: t.List},
-		{Name: "create_task", Description: "Create a new task in Todoist", Parameters: []string{"title"}, Effect: true, Run: t.Create},
-		{Name: "update_due", Description: "Change an existing Todoist task's due date (YYYY-MM-DD)", Parameters: []string{"id", "date"}, Effect: true, Run: t.Update},
+		aloop.ToolSpec{Name: "list_tasks", Description: "List current open tasks with IDs and due dates"}.Bind(t.List),
+		aloop.ToolSpec{Name: "create_task", Description: "Create a new task in Todoist", Parameters: []string{"title"}, Effect: true}.Bind(t.Create),
+		aloop.ToolSpec{Name: "update_due", Description: "Change an existing Todoist task's due date (YYYY-MM-DD)", Parameters: []string{"id", "date"}, Effect: true}.Bind(t.Update),
 	}...)
 }
 

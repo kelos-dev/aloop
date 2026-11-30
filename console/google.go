@@ -1,6 +1,8 @@
-package dashboard
+package console
 
 import (
+	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -8,9 +10,16 @@ import (
 	"time"
 
 	"github.com/kelos-dev/aloop"
-	"github.com/kelos-dev/aloop/internal/personal"
 	"golang.org/x/oauth2"
 )
+
+// GoogleConnection enables the optional Gmail consent flow in the signal inbox.
+type GoogleConnection interface {
+	Status() (email string, drive bool)
+	RedirectURL() string
+	ConsentURL(state, verifier string, drive bool) string
+	Connect(ctx context.Context, inbox *aloop.Inbox, code, verifier string, drive bool) error
+}
 
 type googleConsent struct {
 	state, verifier string
@@ -18,8 +27,11 @@ type googleConsent struct {
 	expires         time.Time
 }
 
-func registerGoogle(mux *http.ServeMux, google *personal.GoogleConnection, inbox *aloop.Inbox, auth dashboardAuth) {
-	redirect, _ := url.Parse(google.RedirectURL())
+func registerGoogle(mux *http.ServeMux, google GoogleConnection, inbox *aloop.Inbox, auth dashboardAuth) error {
+	redirect, err := url.Parse(google.RedirectURL())
+	if err != nil || redirect.Host == "" || (redirect.Scheme != "https" && redirect.Scheme != "http") || redirect.Path != "/oauth/google/callback" {
+		return errors.New("Google requires an HTTP callback URL at /oauth/google/callback")
+	}
 	origin := redirect.Scheme + "://" + redirect.Host
 	cookie := http.Cookie{Name: "aloop-google-state", Path: "/", HttpOnly: true, Secure: redirect.Scheme == "https", SameSite: http.SameSiteLaxMode}
 	if cookie.Secure {
@@ -57,7 +69,7 @@ func registerGoogle(mux *http.ServeMux, google *personal.GoogleConnection, inbox
 		http.SetCookie(w, &c)
 		http.Redirect(w, r, google.ConsentURL(flow.state, flow.verifier, flow.drive), http.StatusSeeOther)
 	}))
-	mux.HandleFunc("GET "+personal.GoogleCallback, private(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET "+redirect.Path, private(func(w http.ResponseWriter, r *http.Request) {
 		state := r.URL.Query().Get("state")
 		c, err := r.Cookie(cookie.Name)
 		if err != nil || state == "" || c.Value != state {
@@ -87,6 +99,7 @@ func registerGoogle(mux *http.ServeMux, google *personal.GoogleConnection, inbox
 		}
 		http.Redirect(w, r, "/inbox?google="+result, http.StatusSeeOther)
 	}))
+	return nil
 }
 
 func googleMessage(result string) string {

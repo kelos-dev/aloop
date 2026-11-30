@@ -187,11 +187,15 @@ func TestE2EGmailSignalReadsLinkedDoc(t *testing.T) {
 		if turn["reply_target"].(*aloop.ChatMessage).Text != "Friday meeting at noon." {
 			t.Fatal("reply lost its notification")
 		}
-		results := turn["read_results"].(map[string]string)
-		if len(results) == 0 {
-			return json.Marshal(map[string]string{"read_email": entry})
+		var results []struct{ Entry, Result string }
+		data, err := json.Marshal(turn["read_results"])
+		if err != nil || json.Unmarshal(data, &results) != nil {
+			t.Fatal("invalid chat read results")
 		}
-		if !strings.Contains(results[entry], "/d/agenda_1/edit") {
+		if len(results) == 0 {
+			return json.Marshal(map[string]string{"tool": "read_email", "entry": entry})
+		}
+		if results[0].Entry != entry || !strings.Contains(results[0].Result, "/d/agenda_1/edit") {
 			t.Fatal("original Gmail message was not retrieved")
 		}
 		return json.Marshal(map[string]string{"answer": "The email links to https://docs.google.com/document/d/agenda_1/edit"})
@@ -263,12 +267,12 @@ func TestGmailExpiredHistoryRetry(t *testing.T) {
 		t.Fatalf("status=%+v err=%v", status, err)
 	}
 	for _, tool := range Tools(MailSources{Google: g}, nil, nil) {
-		if tool.Name == "read_google_doc" {
+		if tool.Spec().Name == "read_google_doc" {
 			if _, err := tool.Run(t.Context(), aloop.Call{}); err == nil {
 				t.Fatal("Drive should require consent")
 			}
 		}
-		if tool.Name == "read_email" {
+		if tool.Spec().Name == "read_email" {
 			_, err := tool.Run(t.Context(), aloop.Call{Entry: aloop.Entry{ID: "gmail:other@example.org:one", Source: "email", Ref: "one"}})
 			var denied aloop.ToolError
 			if !errors.As(err, &denied) {
