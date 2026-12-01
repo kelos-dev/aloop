@@ -1,0 +1,122 @@
+# Build an agent in Go
+
+Add the framework to your Go module from a project using Go 1.25 or later.
+
+```sh
+go get github.com/kelos-dev/aloop
+```
+
+Import `github.com/kelos-dev/aloop` for the inbox, run loop and extension interfaces. The example below uses a deployment monitor. Its application-specific `Client` lists completed deployments after a cursor and fetches logs by deployment ID.
+
+## Collect signals and expose a tool
+
+Implement `aloop.SignalSource` to publish occurrences and `aloop.Tool` to give the worker an action. Both interfaces live in the root Go package. For example, a deployment monitor can deliver a signal when a deployment completes and expose a tool that reads its logs.
+
+```go
+type deployments struct {
+    client *Client // application's deployment API client
+}
+
+func (d deployments) Collect(ctx context.Context, sink aloop.SignalSink) error {
+    cursor, err := sink.Cursor("deployments")
+    if err != nil {
+        return err
+    }
+    events, next, err := d.client.CompletedSince(ctx, cursor)
+    if err != nil || next == "" {
+        return err
+    }
+    var entries []aloop.Entry
+    for _, event := range events {
+        entries = append(entries, aloop.Entry{
+            ID: "deployment:" + event.ID, Source: "deployment",
+            Ref: event.ID, Summary: event.Summary,
+        })
+    }
+    return sink.AppendWithCursor("deployments", next, entries...)
+}
+
+func (d deployments) Spec() aloop.ToolSpec {
+    return aloop.ToolSpec{Name: "read_logs", Description: "Read logs for the referenced deployment"}
+}
+
+func (d deployments) Run(ctx context.Context, call aloop.Call) (string, error) {
+    if call.Entry.Source != "deployment" {
+        return "", aloop.ToolError("read_logs requires a deployment entry")
+    }
+    return d.client.Logs(ctx, call.Entry.Ref)
+}
+```
+
+## Wire and run the agent
+
+The application owns the database and model configuration. Supply an `aloop.Model` for the worker and an `aloop.Triage` function to classify the inbox. For example, pass the `Decide` method of a `backend.Decisions` instance, or use `aloop.PromptTriage(model)` with a JSON-capable model. The bundled command shows how to construct each provider. [Provider wiring](../cmd/aloop/main.go)
+
+Open one inbox and register the tools at startup. Pass the sources to the run method. Here the source and the read tool share the same deployment client.
+
+```go
+inbox, err := aloop.OpenInbox(inboxPath)
+if err != nil {
+    return err
+}
+defer inbox.Close()
+
+d := deployments{client: client}
+agent, err := aloop.New(inbox, standingPrompt, location, triage, worker, aloop.ChatRead(d))
+if err != nil {
+    return err
+}
+return agent.Run(ctx, 30*time.Second, d)
+```
+
+Use `agent.RunOnce(ctx, d)` to collect and process one snapshot. Continuous mode polls sources in order at startup and on each interval. A failing source can return its error while other sources and the worker continue. Webhook handlers and other push producers can call `inbox.Append(entries...)` directly. The worker coalesces arrivals for up to 200 milliseconds.
+
+Give each occurrence a stable, source-qualified ID. Use `Append` to deliver related entries as a batch or `AppendWithCursor` to commit the batch and its checkpoint atomically. Within a tool spec, each parameter names a required string argument. Set `Effect: true` for a user-visible action, use `Call.Key` as the destination's idempotency key, and return a compact receipt.
+
+For function-based integrations, wrap a collector in `aloop.SignalSourceFunc` or bind a tool handler with `aloop.ToolSpec{Name: "read_logs", Description: "Read deployment logs"}.Bind(readLogs)`.
+
+## Allow reads from chat
+
+At registration, wrap each tool you want chat to use in `aloop.ChatRead(tool)`. In the example, a user can reply to a deployment notification with “Show me the logs” and chat can call `read_logs` on that deployment. Plain registrations remain available to the signal worker. The constructor rejects a chat read declared with `Effect: true`.
+
+Custom model backends can request a chat read with the same `tool`, `entry`, and `args` fields used by the signal worker. Chat supplies a `tools` catalog and a `read_results` list containing the calls and their results or recoverable errors.
+
+An effect named `notify` records its `message` argument and the triggering entry in chat. A direct reply can read only source entries attached to its target. A standalone question can use sources in the recent conversation. Chat validates required string arguments before calling the tool. Read implementations should use `Call.Entry.Ref` to locate the record and keep any arguments scoped to that record. The bundled personal agent opts in its `read_email` tool.
+
+## Publish a notification
+
+Call `inbox.PublishNotification(key, message, sources...)` from your application or an effect tool to add a message to the console feed and chat. Pass the entries a reply may reference. You can also publish a message without sources.
+
+```go
+announce := aloop.ToolSpec{Name: "announce_deployment", Effect: true}.Bind(
+    func(ctx context.Context, call aloop.Call) (string, error) {
+        err := inbox.PublishNotification(call.Key, "Deployment completed.", call.Entry)
+        return call.Key, err
+    },
+)
+```
+
+Use a stable key per notification. Retrying with the same message and ordered entries preserves the original publication and reply thread, including after a restart. Reusing a key with different content returns an error. If your tool also delivers to an external service, pass its idempotency key to that service separately.
+
+## Serve the bundled console
+
+Import `github.com/kelos-dev/aloop/console` and give it the same open `*aloop.Inbox` as your agent. Run your agent and HTTP server concurrently. In the HTTP server, use the console as the root handler:
+
+```go
+handler, err := console.New(inbox, console.Config{
+    Location: location,
+    Password: password,
+})
+if err != nil {
+    return err
+}
+server := &http.Server{
+    Addr: "127.0.0.1:8080", Handler: handler,
+    ReadHeaderTimeout: 5 * time.Second,
+}
+return server.ListenAndServe()
+```
+
+The console embeds its assets and reads signals, chat, preferences, and notifications from the inbox. Submitting a chat message wakes the agent. The overview is public. Set `Password` to enable the private pages. Use HTTPS or localhost for sign-in. Your application owns server shutdown and closes the inbox after both the server and the agent stop.
+
+For snapshot boundaries, retry behavior and effect receipts, see [Scheduling and recovery](runtime.md).
