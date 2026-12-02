@@ -66,7 +66,7 @@ Open **Chat** in the private dashboard to ask aloop a question. Choose **Reply i
 
 User messages go directly to the same worker that handles signals. Messages and pending replies survive restarts. The transcript updates automatically while the page is open. Chat can answer from the conversation and read linked emails, including emails whose signals have already been handled. Mailbox-wide search and sending mail are outside its tool set.
 
-To set a standing preference, say “From now on, notify me immediately about Maya’s email.” Open **Chat → Saved preferences** to see the active rules. Ask “Forget the rule about Maya” to remove one. aloop stores each change with its chat acknowledgment in the inbox database. Chat receives the active rules on each turn. Inbox triage and the worker share the same rules for each batch, including after a restart.
+To set a standing preference, say “From now on, notify me immediately about Maya’s email.” Open **Agent preferences** in the sidebar to see the active rules. Ask “Forget the rule about Maya” to remove one. aloop stores each change with its chat acknowledgment in the inbox database. Chat receives the active rules on each turn. Inbox triage and the worker share the same rules for each batch, including after a restart.
 
 A notification keeps the entry that triggered it, including its source reference. A digest can cite multiple email entries through the worker's `email_sources` field. Existing notifications are imported on first startup. An earlier email notification can recover its source from its effect receipt; an earlier timer-only digest has only its saved text.
 

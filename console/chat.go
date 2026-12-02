@@ -60,10 +60,6 @@ func (v *view) loadChat(inbox *aloop.Inbox, query url.Values) error {
 		messages = messages[1:]
 		v.Older = messages[0].ID
 	}
-	v.Preferences, err = inbox.ActivePreferences()
-	if err != nil {
-		return err
-	}
 	v.Chat = messages
 	v.Quotes = map[string]string{}
 	for index, m := range messages {

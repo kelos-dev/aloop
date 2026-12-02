@@ -126,7 +126,7 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 				v.ReturnTo = target.String()
 			}
 		}
-		v.Title = map[string]string{"/": "Overview", "/inbox": "Signal inbox", "/notifications": "Notifications", "/chat": "Chat"}[v.Path]
+		v.Title = map[string]string{"/": "Overview", "/inbox": "Signal inbox", "/notifications": "Notifications", "/chat": "Chat", "/preferences": "Agent preferences"}[v.Path]
 		if v.Path == "/inbox" && !v.Locked && cfg.Google != nil {
 			v.GoogleConfigured = true
 			v.GoogleEmail, v.DriveConnected = cfg.Google.Status()
@@ -140,6 +140,8 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 					http.NotFound(w, r)
 					return
 				}
+			} else if v.Path == "/preferences" {
+				v.Preferences, err = inbox.ActivePreferences()
 			} else if v.Path == "/notifications" {
 				if cfg.BrowserPush != nil {
 					v.PushPublicKey = cfg.BrowserPush.options.VAPIDPublicKey
@@ -169,7 +171,7 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 	registerChat(mux, inbox, auth, func(w http.ResponseWriter, r *http.Request) {
 		render(w, r, &chatDraft{Request: r.PostForm.Get("request"), Message: r.PostForm.Get("message"), Reply: r.PostForm.Get("reply")})
 	})
-	for _, pattern := range []string{"GET /{$}", "GET /inbox", "GET /notifications", "GET /chat", "GET /login"} {
+	for _, pattern := range []string{"GET /{$}", "GET /inbox", "GET /notifications", "GET /chat", "GET /preferences", "GET /login"} {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { render(w, r, nil) })
 	}
 	return mux, nil
