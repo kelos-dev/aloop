@@ -47,8 +47,8 @@ func TestPrivateChat(t *testing.T) {
 	if w := request("POST", "/chat", true, "https://other.example", form); w.Code != http.StatusForbidden {
 		t.Fatal("allowed cross-site submission")
 	}
-	if w := request("GET", "/chat?reply=note:seed", true, "", nil); w.Code != 200 || !strings.Contains(w.Body.String(), "Private &lt;mail&gt;") || !strings.Contains(w.Body.String(), "Cancel reply") {
-		t.Fatal("missing private reply context")
+	if w := request("GET", "/chat?reply=note:seed", true, "", nil); w.Code != 200 || !strings.Contains(w.Body.String(), "Private &lt;mail&gt;") || strings.Contains(w.Body.String(), "Cancel reply") || strings.Contains(w.Body.String(), "/chat?reply=") {
+		t.Fatal("expected the notification in the ordinary chat view")
 	}
 	for range 2 {
 		if w := request("POST", "/chat", true, "https://aloop.example", form); w.Code != 303 {
@@ -56,7 +56,7 @@ func TestPrivateChat(t *testing.T) {
 		}
 	}
 	messages, err := inbox.ChatMessages("", 10)
-	if err != nil || len(messages) != 2 || !messages[1].Pending || messages[1].ReplyTo != "note:seed" {
+	if err != nil || len(messages) != 2 || !messages[1].Pending || messages[1].ReplyTo != "" {
 		t.Fatalf("unexpected conversation %#v %v", messages, err)
 	}
 	form.Set("reply", "missing")

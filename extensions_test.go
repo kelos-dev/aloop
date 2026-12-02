@@ -194,7 +194,6 @@ func TestConsoleWithCustomAgent(t *testing.T) {
 	if err != nil || len(messages) != 1 || !slices.Equal(messages[0].Sources, []aloop.Entry{entry}) {
 		t.Fatalf("notification messages %v, error %v", messages, err)
 	}
-	replyTo := messages[0].ID
 	request := func(method, path string, form url.Values) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
 		r.SetBasicAuth("aloop", "test")
@@ -204,10 +203,10 @@ func TestConsoleWithCustomAgent(t *testing.T) {
 		return w
 	}
 	notes := request("GET", "/notifications", nil)
-	if notes.Code != http.StatusOK || !strings.Contains(notes.Body.String(), "Deployment completed.") || !strings.Contains(notes.Body.String(), "/chat?reply="+replyTo+"#compose") {
-		t.Fatal("missing inbox-backed notification or reply link")
+	if notes.Code != http.StatusOK || !strings.Contains(notes.Body.String(), "Deployment completed.") || strings.Contains(notes.Body.String(), "/chat?reply=") {
+		t.Fatal("expected a notification in the feed without a reply link")
 	}
-	form := url.Values{"request": {"question"}, "message": {"Show me the build logs."}, "reply": {replyTo}}
+	form := url.Values{"request": {"question"}, "message": {"Show me the build logs."}}
 	if w := request("POST", "/chat", form); w.Code != http.StatusSeeOther {
 		t.Fatalf("chat returned %d", w.Code)
 	}

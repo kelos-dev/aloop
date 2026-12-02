@@ -52,7 +52,7 @@ func (n *Notifications) Recent(limit int) ([]aloop.Notification, error) {
 	return messages, nil
 }
 
-// ImportChat makes published notifications available for replies on first startup.
+// ImportChat adds published notifications to the conversation on first startup.
 func (n *Notifications) ImportChat(inbox *aloop.Inbox) error {
 	const cursor = "dashboard:notification-import"
 	done, err := inbox.Cursor(cursor)

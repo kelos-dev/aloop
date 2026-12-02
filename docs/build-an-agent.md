@@ -77,15 +77,15 @@ For function-based integrations, wrap a collector in `aloop.SignalSourceFunc` or
 
 ## Allow reads from chat
 
-At registration, wrap each tool you want chat to use in `aloop.ChatRead(tool)`. In the example, a user can reply to a deployment notification with “Show me the logs” and chat can call `read_logs` on that deployment. Plain registrations remain available to the signal worker. The constructor rejects a chat read declared with `Effect: true`.
+At registration, wrap each tool you want chat to use in `aloop.ChatRead(tool)`. In the example, after a deployment notification, a user can ask “Show me the logs” in chat and chat can call `read_logs` on that deployment. Plain registrations remain available to the signal worker. The constructor rejects a chat read declared with `Effect: true`.
 
 Custom model backends can request a chat read with the same `tool`, `entry`, and `args` fields used by the signal worker. Chat supplies a `tools` catalog and a `read_results` list containing the calls and their results or recoverable errors.
 
-An effect named `notify` records its `message` argument and the triggering entry in chat. A direct reply can read only source entries attached to its target. A standalone question can use sources in the recent conversation. Chat validates required string arguments before calling the tool. Read implementations should use `Call.Entry.Ref` to locate the record and keep any arguments scoped to that record. The bundled personal agent opts in its `read_email` tool.
+An effect named `notify` records its `message` argument and the triggering entry in chat. Chat can use sources in the recent conversation. When a user replies to a chat message with attached sources, the worker can read only those entries. Chat validates required string arguments before calling the tool. Read implementations should use `Call.Entry.Ref` to locate the record and keep any arguments scoped to that record. The bundled personal agent opts in its `read_email` tool.
 
 ## Publish a notification
 
-Call `inbox.PublishNotification(key, message, sources...)` from your application or an effect tool to add a message to the console feed and chat. Pass the entries a reply may reference. You can also publish a message without sources.
+Call `inbox.PublishNotification(key, message, sources...)` from your application or an effect tool to add a message to the console feed and chat. Pass the entries that chat can use to answer follow-up questions. You can also publish a message without sources.
 
 ```go
 announce := aloop.ToolSpec{Name: "announce_deployment", Effect: true}.Bind(
@@ -96,7 +96,7 @@ announce := aloop.ToolSpec{Name: "announce_deployment", Effect: true}.Bind(
 )
 ```
 
-Use a stable key per notification. Retrying with the same message and ordered entries preserves the original publication and reply thread, including after a restart. Reusing a key with different content returns an error. If your tool also delivers to an external service, pass its idempotency key to that service separately.
+Use a stable key per notification. Retrying with the same message and ordered entries preserves the original message in the conversation, including after a restart. Reusing a key with different content returns an error. If your tool also delivers to an external service, pass its idempotency key to that service separately.
 
 ## Serve the bundled console
 

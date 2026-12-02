@@ -116,7 +116,7 @@ func TestBrowserDeliveryAcrossRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := inbox.SendChat("first", "When?", "note:old"); err != nil {
+	if err := inbox.SendChat("first", "When?", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := inbox.ImportNotification("due", "Private alert", time.Now()); err != nil {

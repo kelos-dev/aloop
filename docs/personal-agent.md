@@ -56,13 +56,13 @@ Select **Keep me signed in on this device** to stay signed in for 30 days, inclu
 
 ## Browser notifications
 
-On the private **Notifications** page, choose **Enable notifications** and allow the browser prompt. Each subscribed device receives new agent alerts and chat replies even when the dashboard tab is closed. The system notification shows a generic message. Tap it to open the original alert or answer in private chat. Choose **Disable notifications** to turn them off for that browser.
+On the private **Notifications** page, choose **Enable notifications** and allow the browser prompt. Each subscribed device receives new agent alerts and chat replies even when the dashboard tab is closed. The system notification shows a generic message. Tap it to open the conversation in private chat. Choose **Disable notifications** to turn them off for that browser.
 
 Dev has Web Push configured. For your own deployment, set `web_push_contact` to the operator’s HTTPS contact page or a `mailto:` address alongside `web_listen` and the dashboard password. Serve the dashboard over HTTPS or localhost. aloop generates the signing key once and stores it, device subscriptions, and each device’s delivery position in the inbox database. Registering a device starts with future messages. On iPhone or iPad, add aloop to the Home Screen and enable notifications from there. [WebKit’s Home Screen Web Push guide](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)
 
-## Chat and notification replies
+## Chat
 
-Open **Chat** in the private dashboard to ask aloop a question. Choose **Reply in chat** on a notification to include that notification and its email references. For example, after a deadline alert you can ask “What exactly did Maya say?” and aloop can fetch the original from Gmail or Maildir. The configured worker receives the conversation context and any source content it reads.
+Open **Chat** in the private dashboard to ask aloop a question. Notifications appear alongside your messages. Type a follow-up directly in the chat composer. For example, after a deadline alert you can ask “What exactly did Maya say?” and aloop can fetch the original from Gmail or Maildir. The configured worker receives the conversation context and any source content it reads.
 
 User messages go directly to the same worker that handles signals. Messages and pending replies survive restarts. The transcript updates automatically while the page is open. Chat can answer from the conversation and read linked emails, including emails whose signals have already been handled. Mailbox-wide search and sending mail are outside its tool set.
 

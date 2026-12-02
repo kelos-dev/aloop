@@ -171,7 +171,7 @@ func TestE2EGmailSignalReadsLinkedDoc(t *testing.T) {
 	if err != nil || len(thread) != 1 || len(thread[0].Sources) != 1 || thread[0].Sources[0].ID != entry {
 		t.Fatalf("missing source for handled notification: %v %v", thread, err)
 	}
-	if err = inbox.SendChat("follow-up", "What was the original agenda link?", thread[0].ID); err != nil {
+	if err = inbox.SendChat("follow-up", "What was the original agenda link?", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err = inbox.Close(); err != nil {
@@ -184,8 +184,9 @@ func TestE2EGmailSignalReadsLinkedDoc(t *testing.T) {
 	defer inbox.Close()
 	chatWorker := modelFunc(func(_ context.Context, _ string, input any) (json.RawMessage, error) {
 		turn := input.(map[string]any)
-		if turn["reply_target"].(*aloop.ChatMessage).Text != "Friday meeting at noon." {
-			t.Fatal("reply lost its notification")
+		history := turn["conversation"].([]aloop.ChatMessage)
+		if len(history) != 1 || history[0].Text != "Friday meeting at noon." {
+			t.Fatal("missing notification in conversation history")
 		}
 		var results []struct{ Entry, Result string }
 		data, err := json.Marshal(turn["read_results"])
@@ -215,7 +216,7 @@ func TestE2EGmailSignalReadsLinkedDoc(t *testing.T) {
 	if err != nil || len(thread) != 3 || thread[1].Pending || thread[2].ReplyTo != thread[1].ID || !strings.Contains(thread[2].Text, "agenda_1") || len(thread[2].Sources) != 1 {
 		t.Fatalf("unexpected conversation: %v %v", thread, err)
 	}
-	t.Log("After restart, a direct reply retrieved the handled Gmail message and answered with its original agenda link.")
+	t.Log("After restart, a chat question retrieved the handled Gmail message and answered with its original agenda link.")
 
 }
 
