@@ -121,7 +121,7 @@ h1 { font-size: clamp(32px, 3vw, 46px); letter-spacing: -.055em; line-height: 1.
 .item-source { display: inline-flex; gap: 9px; align-items: center; font-size: 13px; font-weight: 650; }
 .item-source .icon { color: var(--violet); }
 .tag { color: #6a488f; background: #f3edf8; border-radius: 20px; padding: 2px 8px; font-size: 12px; }
-.feed p { margin: 10px 0 2px; white-space: pre-wrap; }
+.feed .markdown { margin: 10px 0 2px; }
 @media (max-width: 950px) {
   .rail { width: 172px; }
   .workspace { margin-left: 172px; }
@@ -177,15 +177,22 @@ h1 { font-size: clamp(32px, 3vw, 46px); letter-spacing: -.055em; line-height: 1.
 .bubble.user { justify-self: end; background: #f0ebf8; border-color: #dfd4ed; border-radius: 14px 14px 3px 14px; }
 .bubble header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; font-size: 13px; }
 .bubble time, .bubble small { color: var(--muted); font-size: 12px; }
-.bubble p, .reply-context p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0; }
-.bubble a, .reply-link, .history-link, .reply-context a { color: var(--violet); font-size: 13px; font-weight: 600; }
+.markdown { min-width: 0; overflow-wrap: anywhere; }
+.markdown :is(h1, h2, h3, h4, h5, h6) { margin: 8px 0 4px; font-size: 1em; font-weight: 650; letter-spacing: normal; line-height: 1.3; }
+.markdown h1 { font-size: 1.25em; }
+.markdown h2 { font-size: 1.125em; }
+.markdown p { margin: 6px 0; }
+.markdown a { color: var(--violet); text-decoration: underline; }
+.markdown pre, .markdown table { max-width: 100%; overflow-x: auto; }
+.markdown table { display: block; }
+.bubble > a, .reply-link, .history-link, .reply-context > a { color: var(--violet); font-size: 13px; font-weight: 600; }
 .history-link { display: inline-block; margin-bottom: 12px; }
 .compose { padding: 16px; display: grid; gap: 9px; }
 .compose label { font-weight: 600; }
 .compose textarea { resize: vertical; width: 100%; font: inherit; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
 .compose button { justify-self: end; color: white; background: var(--violet); border: 0; border-radius: 8px; padding: 8px 20px; font: inherit; cursor: pointer; }
 .reply-context { padding: 5px 12px; border-left: 3px solid var(--violet); font-size: 14px; }
-.reply-context p { max-height: 6em; overflow: auto; }
+.bubble > blockquote, .reply-context > .markdown { max-height: 6em; overflow: auto; }
 .conversation { max-height: 55vh; overflow-y: auto; padding: 1px 4px 3px 1px; }
 .bubble blockquote { margin: 8px 0; border-left: 2px solid #b9a9d0; padding-left: 10px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .browser-notifications { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; padding-block: 16px; margin-bottom: 16px; }

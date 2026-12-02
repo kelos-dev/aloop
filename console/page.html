@@ -90,7 +90,7 @@
         <a href="/inbox?state=deferred" {{if eq .Filter "deferred"}}aria-current="true"{{end}}>Deferred <b>{{.Deferred}}</b></a>
       </div>
       {{if .Signals}}<section class="panel feed" aria-label="Signals">{{range .Signals}}
-        <article><div class="item-head"><span class="item-source"><i aria-hidden="true" class="icon {{if eq .Source "email"}}mail{{else}}signal{{end}}"></i>{{.Source}}</span><span class="tag">{{if .Deferred}}Deferred{{else}}Pending{{end}}</span></div><p>{{.Summary}}</p>{{if and .Deferred (not .Until.IsZero)}}<small>Wake at {{(.Until.In $.Location).Format "02 Jan 2006, 15:04 MST"}}</small>{{end}}</article>
+        <article><div class="item-head"><span class="item-source"><i aria-hidden="true" class="icon {{if eq .Source "email"}}mail{{else}}signal{{end}}"></i>{{.Source}}</span><span class="tag">{{if .Deferred}}Deferred{{else}}Pending{{end}}</span></div><div class="markdown">{{markdown .Summary}}</div>{{if and .Deferred (not .Until.IsZero)}}<small>Wake at {{(.Until.In $.Location).Format "02 Jan 2006, 15:04 MST"}}</small>{{end}}</article>
       {{end}}</section>{{else}}<section class="panel empty"><span class="empty-symbol"><i aria-hidden="true" class="icon inbox"></i></span><h2>No signals in this view</h2><p>Signals appear here while awaiting a decision.</p></section>{{end}}
     {{else if eq .Path "/chat"}}
       <details class="panel memory" open>
@@ -105,14 +105,14 @@
         {{range .Chat}}
         <article class="bubble {{.Role}}" data-message-id="{{.ID}}">
           <header><strong>{{if eq .Role "user"}}You{{else if eq .Role "notification"}}aloop · Notification{{else}}aloop{{end}}</strong><time>{{(.Sent.In $.Location).Format "02 Jan · 15:04"}}</time></header>
-          {{with index $.Quotes .ID}}<blockquote>{{.}}</blockquote>{{end}}
-          <p>{{.Text}}</p>
+          {{with index $.Quotes .ID}}<blockquote class="markdown">{{markdown .}}</blockquote>{{end}}
+          <div class="markdown">{{markdown .Text}}</div>
           {{if .Pending}}<small>Waiting for aloop…</small>{{else}}<a href="/chat?reply={{.ID}}#compose">Reply</a>{{end}}
         </article>
         {{else}}<div class="panel empty"><h2>Start a conversation</h2><p>Ask aloop a question or reply to a notification.</p></div>{{end}}
       </section>
       <form method="post" action="/chat" class="panel compose" id="compose">
-        {{if .Reply}}<div class="reply-context"><strong>Replying to {{if eq .Reply.Role "user"}}you{{else}}aloop{{end}}</strong><p>{{.Reply.Text}}</p><a href="/chat#compose">Cancel reply</a></div><input type="hidden" name="reply" value="{{.Reply.ID}}">{{end}}
+        {{if .Reply}}<div class="reply-context"><strong>Replying to {{if eq .Reply.Role "user"}}you{{else}}aloop{{end}}</strong><div class="markdown">{{markdown .Reply.Text}}</div><a href="/chat#compose">Cancel reply</a></div><input type="hidden" name="reply" value="{{.Reply.ID}}">{{end}}
         <input type="hidden" name="request" value="{{.RequestID}}">
         <label for="chat-message">Message aloop</label>
         <textarea id="chat-message" name="message" rows="2" maxlength="4096" required placeholder="Ask a question…"></textarea>
@@ -124,7 +124,7 @@
         <div><h2 id="browser-heading">Browser notifications</h2><p id="push-status" role="status">Enable JavaScript to manage alerts on this device.</p></div>
         <button type="button" id="push-toggle" hidden>Enable notifications</button>
       </section>{{end}}
-      {{if .Messages}}<section class="panel feed" aria-label="Latest notifications">{{range .Messages}}<article><div class="item-head"><span class="item-source"><i aria-hidden="true" class="icon bell"></i>Notification</span><time>{{(.Sent.In $.Location).Format "02 Jan 2006, 15:04 MST"}}</time></div><p>{{.Message}}</p><a class="reply-link" href="/chat?reply=note:{{.Key}}#compose">Reply in chat <i aria-hidden="true" class="icon right"></i></a></article>{{end}}</section>
+      {{if .Messages}}<section class="panel feed" aria-label="Latest notifications">{{range .Messages}}<article><div class="item-head"><span class="item-source"><i aria-hidden="true" class="icon bell"></i>Notification</span><time>{{(.Sent.In $.Location).Format "02 Jan 2006, 15:04 MST"}}</time></div><div class="markdown">{{markdown .Message}}</div><a class="reply-link" href="/chat?reply=note:{{.Key}}#compose">Reply in chat <i aria-hidden="true" class="icon right"></i></a></article>{{end}}</section>
       {{else}}<section class="panel empty"><span class="empty-symbol"><i aria-hidden="true" class="icon bell"></i></span><h2>No notifications yet</h2><p>Messages sent by the agent appear here.</p></section>{{end}}
     {{end}}
   </main>

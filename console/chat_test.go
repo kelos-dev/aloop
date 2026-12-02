@@ -78,8 +78,9 @@ func TestQueuedAnswersQuoteTheirQuestions(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer inbox.Close()
-	for _, q := range []string{"First question", "Second question"} {
-		if err = inbox.SendChat(q, q, ""); err != nil {
+	guide := "[Guide](https://example.org/" + strings.Repeat("a", 140) + ")"
+	for id, q := range map[string]string{"guide": guide, "followup": "Second question"} {
+		if err = inbox.SendChat(id, q, ""); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -18,7 +18,7 @@ import (
 //go:embed page.html assets
 var files embed.FS
 
-var page = template.Must(template.ParseFS(files, "page.html"))
+var page = template.Must(template.New("page.html").Funcs(template.FuncMap{"markdown": renderMarkdown}).ParseFS(files, "page.html"))
 
 type group struct {
 	Label, Icon string
