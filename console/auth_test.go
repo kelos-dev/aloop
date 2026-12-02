@@ -40,17 +40,17 @@ func TestRememberedSignIn(t *testing.T) {
 	}
 	inbox := open()
 	defer func() { inbox.Close() }()
-	if err := inbox.ImportNotification("sample", "Original notification", time.Now()); err != nil {
+	if err := inbox.SendChat("sample", "Original question", ""); err != nil {
 		t.Fatal(err)
 	}
 	handler := testConsole(t, inbox, Config{Password: "my password"})
-	target := "/chat?reply=note%3Asample"
+	target := "/chat?reply=user%3Asample"
 	start := sessionRequest(handler, "GET", target, nil, nil, "")
 	if start.Code != 303 || start.Header().Get("WWW-Authenticate") != "" {
 		t.Fatalf("browser navigation: %d %v", start.Code, start.Header())
 	}
 	login := sessionRequest(handler, "GET", start.Header().Get("Location"), nil, nil, "")
-	if login.Code != 200 || !strings.Contains(login.Body.String(), "Keep me signed in on this device") || strings.Contains(login.Body.String(), "Original notification") {
+	if login.Code != 200 || !strings.Contains(login.Body.String(), "Keep me signed in on this device") || strings.Contains(login.Body.String(), "Original question") {
 		t.Fatal("missing private sign-in form")
 	}
 	form := url.Values{"password": {"wrong"}, "remember": {"on"}, "next": {target}}
@@ -88,10 +88,10 @@ func TestRememberedSignIn(t *testing.T) {
 	inbox = open()
 	handler = testConsole(t, inbox, Config{Password: "my password"})
 	page := sessionRequest(handler, "GET", target, nil, remembered, "")
-	if page.Code != 200 || !strings.Contains(page.Body.String(), "Original notification") || !strings.Contains(page.Body.String(), "Sign out") {
-		t.Fatal("did not restore the notification after restart")
+	if page.Code != 200 || !strings.Contains(page.Body.String(), "Original question") || !strings.Contains(page.Body.String(), "Sign out") {
+		t.Fatal("did not restore the chat message after restart")
 	}
-	chat := url.Values{"request": {"test"}, "message": {"What changed?"}, "reply": {"note:sample"}}
+	chat := url.Values{"request": {"test"}, "message": {"What changed?"}, "reply": {"user:sample"}}
 	post := sessionRequest(handler, "POST", "/chat", chat, remembered, "https://dashboard.example")
 	if post.Code != 303 {
 		t.Fatalf("session-authenticated chat returned %d", post.Code)
@@ -115,7 +115,7 @@ func TestRememberedSignIn(t *testing.T) {
 	for _, password := range []string{"replacement", ""} {
 		h := testConsole(t, inbox, Config{Password: password})
 		w := sessionRequest(h, "GET", target, nil, temporary, "")
-		if w.Code == 200 || strings.Contains(w.Body.String(), "Original notification") {
+		if w.Code == 200 || strings.Contains(w.Body.String(), "Original question") {
 			t.Fatal("session survived password rotation or disabling the dashboard")
 		}
 	}
@@ -147,14 +147,14 @@ func TestSignInAndSendAfterRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer inbox.Close()
-	const original = "Private notification content"
-	if err := inbox.ImportNotification("original", original, time.Now()); err != nil {
+	const original = "Private chat content"
+	if err := inbox.SendChat("original", original, ""); err != nil {
 		t.Fatal(err)
 	}
 	handler := testConsole(t, inbox, Config{Password: "password"})
 	session := sessionRequest(handler, "POST", "/login", url.Values{"password": {"password"}}, nil, "").Result().Cookies()[0]
 	sessionRequest(handler, "POST", "/logout", nil, session, "")
-	draft := url.Values{"request": {"saved-turn"}, "reply": {"note:original"}, "message": {"Please explain <this>."}}
+	draft := url.Values{"request": {"saved-turn"}, "reply": {"user:original"}, "message": {"Please explain <this>."}}
 	post := func() *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodPost, "https://dashboard.example/chat", strings.NewReader(draft.Encode()))
 		r.Header.Set("Sec-Fetch-Mode", "navigate")
@@ -170,7 +170,7 @@ func TestSignInAndSendAfterRevocation(t *testing.T) {
 		}
 		w := post()
 		body := w.Body.String()
-		if w.Code != 200 || !strings.Contains(body, "Please explain &lt;this&gt;.") || !strings.Contains(body, `value="note:original"`) || !strings.Contains(body, `value="saved-turn"`) || strings.Contains(body, original) || len(w.Result().Cookies()) != 0 {
+		if w.Code != 200 || !strings.Contains(body, "Please explain &lt;this&gt;.") || !strings.Contains(body, `value="user:original"`) || !strings.Contains(body, `value="saved-turn"`) || strings.Contains(body, original) || len(w.Result().Cookies()) != 0 {
 			t.Fatalf("draft was not preserved privately; status %d", w.Code)
 		}
 		if (password != "") != strings.Contains(body, "Incorrect dashboard password") {
@@ -192,7 +192,7 @@ func TestSignInAndSendAfterRevocation(t *testing.T) {
 		t.Fatalf("repeated form: %d", w.Code)
 	}
 	messages, err := inbox.ChatMessages("", 10)
-	if err != nil || len(messages) != 2 || messages[1].Text != draft.Get("message") || messages[1].ReplyTo != "note:original" || !messages[1].Pending {
+	if err != nil || len(messages) != 2 || messages[1].Text != draft.Get("message") || messages[1].ReplyTo != "user:original" || !messages[1].Pending {
 		t.Fatalf("unexpected queued reply: %v, %v", messages, err)
 	}
 }

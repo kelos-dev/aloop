@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func TestDigestReplyUsesCitedEmails(t *testing.T) {
+func TestConversationUsesDigestSources(t *testing.T) {
 	inbox, err := OpenInbox(filepath.Join(t.TempDir(), "db"))
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +42,7 @@ func TestDigestReplyUsesCitedEmails(t *testing.T) {
 	if err != nil || calls != 1 || len(thread) != 1 || len(thread[0].Sources) != 2 || thread[0].Sources[0].ID != "daily" || thread[0].Sources[1].ID != "a" {
 		t.Fatalf("digest sources: %#v %v", thread, err)
 	}
-	if err = inbox.SendChat("one", "When?", thread[0].ID); err != nil {
+	if err = inbox.SendChat("one", "When?", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err = a.RunOnce(t.Context()); err != nil {
@@ -51,6 +51,82 @@ func TestDigestReplyUsesCitedEmails(t *testing.T) {
 	answer, err := inbox.ChatMessage("answer:user:one")
 	if err != nil || answer.Text != "Tuesday at 10:30" || len(answer.Sources) != 1 || answer.Sources[0].ID != "a" {
 		t.Fatalf("answer: %#v %v", answer, err)
+	}
+}
+
+func TestReplyToAnswerUsesConversationSources(t *testing.T) {
+	inbox, err := OpenInbox(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbox.Close()
+	email := Entry{ID: "maya", Source: "email", Ref: "r1"}
+	if err := inbox.PublishNotification("deadline", "The review is due Friday.", email); err != nil {
+		t.Fatal(err)
+	}
+	read := ToolSpec{Name: "read_email"}.Bind(func(_ context.Context, c Call) (string, error) {
+		if c.Entry != email {
+			t.Fatalf("unexpected source: %+v", c.Entry)
+		}
+		return "Please review by Friday at noon.", nil
+	})
+	worker := modelFunc(func(_ context.Context, _ string, input any) (json.RawMessage, error) {
+		turn := input.(map[string]any)
+		if turn["question"] == "When is the review due?" {
+			return json.RawMessage(`{"answer":"Friday."}`), nil
+		}
+		target := turn["reply_target"].(*ChatMessage)
+		if turn["question"] == "Which day was that?" {
+			sources := turn["sources"].(map[string]Entry)
+			if target == nil || target.ID != "answer:user:detail" || len(sources) != 1 || sources[email.ID] != email {
+				t.Fatalf("unexpected reply context: target=%+v sources=%v", target, sources)
+			}
+			return json.RawMessage(`{"answer":"Friday."}`), nil
+		}
+		if target == nil || target.Text != "Friday." {
+			t.Fatalf("unexpected reply target: %+v", target)
+		}
+		results := turn["read_results"].([]chatReadResult)
+		if len(results) == 0 {
+			return json.RawMessage(`{"tool":"read_email","entry":"maya"}`), nil
+		}
+		if results[0].Result != "Please review by Friday at noon." {
+			t.Fatalf("unexpected read result: %+v", results)
+		}
+		return json.RawMessage(`{"answer":"Maya asked for the review by noon."}`), nil
+	})
+	a, err := New(inbox, "Manage mail", time.UTC, PromptTriage(replies(t)), worker, ChatRead(read))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inbox.SendChat("when", "When is the review due?", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := inbox.SendChat("detail", "What exactly did Maya say?", "answer:user:when"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	answer, err := inbox.ChatMessage("answer:user:detail")
+	if err != nil || len(answer.Sources) != 1 || answer.Sources[0] != email {
+		t.Fatalf("answer: %+v, error: %v", answer, err)
+	}
+	if err := inbox.PublishNotification("invoice", "An invoice arrived.", Entry{ID: "invoice", Source: "email"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := inbox.SendChat("day", "Which day was that?", answer.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	answer, err = inbox.ChatMessage("answer:user:day")
+	if err != nil || len(answer.Sources) != 1 || answer.Sources[0] != email {
+		t.Fatalf("answer did not retain the target's source: %+v, error: %v", answer, err)
 	}
 }
 

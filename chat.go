@@ -103,7 +103,7 @@ func (i *Inbox) ChatMessages(before string, limit int) ([]ChatMessage, error) {
 	return result, err
 }
 
-// Notification identifies a published message that can be replied to in chat.
+// Notification identifies an update published in the conversation.
 type Notification struct {
 	Key     string
 	Sent    time.Time
@@ -142,22 +142,25 @@ func (i *Inbox) SendChat(request, text, replyTo string) error {
 	if request == "" || len(request) > 80 || text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > 4096 {
 		return ErrChatMessage
 	}
-	m := ChatMessage{ID: "user:" + request, Role: "user", Text: text, Sent: time.Now().UTC(), ReplyTo: replyTo, Pending: true}
+	m := ChatMessage{ID: "user:" + request, Role: "user", Text: text, Sent: time.Now().UTC(), Pending: true}
 	err := i.db.Update(func(tx *bolt.Tx) error {
-		if prior, err := chatMessage(tx, m.ID); err == nil {
-			if prior.Text != text || prior.ReplyTo != replyTo {
-				return ErrChatMessage
-			}
-			return nil
-		} else if !errors.Is(err, ErrChatMessage) {
-			return err
-		}
 		if replyTo != "" {
 			parent, err := chatMessage(tx, replyTo)
 			if err != nil {
 				return err
 			}
-			m.Sources = parent.Sources
+			if parent.Role != "notification" {
+				m.ReplyTo = parent.ID
+				m.Sources = parent.Sources
+			}
+		}
+		if prior, err := chatMessage(tx, m.ID); err == nil {
+			if prior.Text != text || (prior.ReplyTo != m.ReplyTo && prior.ReplyTo != replyTo) {
+				return ErrChatMessage
+			}
+			return nil
+		} else if !errors.Is(err, ErrChatMessage) {
+			return err
 		}
 		return putChat(tx, m)
 	})
@@ -167,7 +170,7 @@ func (i *Inbox) SendChat(request, text, replyTo string) error {
 	return err
 }
 
-// PublishNotification adds a replyable notification to the console. Use a
+// PublishNotification adds an update to the feed and conversation. Use a
 // stable, inbox-wide key (such as an effect's Call.Key). Replaying the same
 // message and ordered sources preserves the original publication time.
 // Reusing the key with different content returns an error.
@@ -332,7 +335,9 @@ func (a *Agent) runChat(ctx context.Context) error {
 			return err
 		}
 		target = &m
-		candidates = []ChatMessage{m}
+		if len(m.Sources) > 0 {
+			candidates = []ChatMessage{m}
+		}
 	}
 	sources := map[string]Entry{}
 	for _, m := range candidates {

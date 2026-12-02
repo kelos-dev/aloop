@@ -77,7 +77,9 @@ func (v *view) loadChat(inbox *aloop.Inbox, query url.Values) error {
 		if err != nil {
 			return err
 		}
-		v.Reply = &m
+		if m.Role != "notification" {
+			v.Reply = &m
+		}
 	}
 	return nil
 }
