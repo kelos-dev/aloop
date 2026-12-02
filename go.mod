@@ -5,6 +5,7 @@ go 1.25.0
 require (
 	github.com/SherClockHolmes/webpush-go v1.4.0
 	github.com/emersion/go-message v0.18.2
+	github.com/yuin/goldmark v1.7.16
 	go.etcd.io/bbolt v1.4.3
 	golang.org/x/oauth2 v0.36.0
 )

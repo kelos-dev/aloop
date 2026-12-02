@@ -74,11 +74,7 @@ func (v *view) loadChat(inbox *aloop.Inbox, query url.Values) error {
 		if err != nil {
 			return err
 		}
-		quote := []rune(parent.Text)
-		if len(quote) > 140 {
-			quote = append(quote[:140], '…')
-		}
-		v.Quotes[m.ID] = string(quote)
+		v.Quotes[m.ID] = parent.Text
 	}
 	if id := query.Get("reply"); id != "" {
 		m, err := inbox.ChatMessage(id)

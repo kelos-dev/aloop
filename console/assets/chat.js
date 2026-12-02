@@ -36,11 +36,11 @@ function updateTranscript(next) {
     existing.delete(id);
     if (current.isEqualNode(incoming)) continue;
 
-    const reply = incoming.querySelector('a');
+    const reply = incoming.querySelector(':scope > a');
     if (reply) current.querySelector('small')?.replaceWith(reply);
     // When the preceding question scrolls out of the history window, its answer gains a quote.
-    const quote = incoming.querySelector('blockquote');
-    if (quote && !current.querySelector('blockquote')) current.querySelector('p').before(quote);
+    const quote = incoming.querySelector(':scope > blockquote');
+    if (quote && !current.querySelector(':scope > blockquote')) current.querySelector(':scope > .markdown').before(quote);
   }
   for (const removed of existing.values()) removed.remove();
   if (atEnd) transcript.scrollTop = transcript.scrollHeight;
