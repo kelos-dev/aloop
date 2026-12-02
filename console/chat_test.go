@@ -111,7 +111,7 @@ func TestQueuedAnswersQuoteTheirQuestions(t *testing.T) {
 	}
 }
 
-func TestChatDisplaysSavedPreferences(t *testing.T) {
+func TestAgentPreferencesPage(t *testing.T) {
 	inbox, err := aloop.OpenInbox(filepath.Join(t.TempDir(), "db"))
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +128,7 @@ func TestChatDisplaysSavedPreferences(t *testing.T) {
 		handler.ServeHTTP(w, r)
 		return w.Body.String()
 	}
-	if !strings.Contains(render("/chat", true), "No saved preferences yet") {
+	if !strings.Contains(render("/preferences", true), "No saved preferences yet") {
 		t.Fatal("missing empty preferences state")
 	}
 	worker := chatAnswer(`{"answer":"Saved.","preference_changes":[{"op":"add","text":"Include <deadlines> in the digest."}]}`)
@@ -143,10 +143,14 @@ func TestChatDisplaysSavedPreferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	const rule = "Include &lt;deadlines&gt; in the digest."
-	if !strings.Contains(render("/chat", true), rule) {
-		t.Fatal("missing saved rule in private chat")
+	if !strings.Contains(render("/preferences", true), rule) {
+		t.Fatal("missing saved rule on preferences page")
 	}
-	if strings.Contains(render("/chat", false), rule) || strings.Contains(render("/", false), rule) {
+	chat := render("/chat", true)
+	if strings.Contains(chat, rule) || !strings.Contains(chat, `href="/preferences"`) {
+		t.Fatal("expected chat to link to the preferences page without listing rules")
+	}
+	if strings.Contains(render("/preferences", false), rule) || strings.Contains(render("/", false), rule) {
 		t.Fatal("saved rule visible without authentication")
 	}
 }
