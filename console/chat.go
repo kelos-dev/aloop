@@ -36,7 +36,8 @@ func registerChat(mux *http.ServeMux, inbox *aloop.Inbox, auth dashboardAuth, re
 				return
 			}
 		}
-		err := inbox.SendChat(r.PostForm.Get("request"), r.PostForm.Get("message"), r.PostForm.Get("reply"))
+		request := r.PostForm.Get("request")
+		err := inbox.SendChat(request, r.PostForm.Get("message"), r.PostForm.Get("reply"))
 		if errors.Is(err, aloop.ErrChatMessage) {
 			http.Error(w, "Enter a message of up to 4096 characters and select an existing reply target.", http.StatusBadRequest)
 			return
@@ -45,25 +46,44 @@ func registerChat(mux *http.ServeMux, inbox *aloop.Inbox, auth dashboardAuth, re
 			http.Error(w, "Unable to save the message.", http.StatusInternalServerError)
 			return
 		}
-		http.Redirect(w, r, "/chat#compose", http.StatusSeeOther)
+		http.Redirect(w, r, "/chat?after="+url.QueryEscape("user:"+request)+"#compose", http.StatusSeeOther)
 	})
-	mux.Handle("POST /chat", http.NewCrossOriginProtection().Handler(post))
+	protection := http.NewCrossOriginProtection()
+	mux.Handle("POST /chat", protection.Handler(post))
+	mux.Handle("POST /chat/read", protection.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if status := auth.status(w, r); status != http.StatusOK {
+			http.Error(w, http.StatusText(status), status)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "Invalid read position.", http.StatusBadRequest)
+			return
+		}
+		err := inbox.MarkChatRead(r.PostForm.Get("message"))
+		if errors.Is(err, aloop.ErrChatMessage) {
+			http.Error(w, "Invalid read position.", http.StatusBadRequest)
+			return
+		}
+		if err != nil {
+			http.Error(w, "Unable to save read position.", http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})))
 }
 
 func (v *view) loadChat(inbox *aloop.Inbox, query url.Values) error {
 	v.RequestID = rand.Text()
-	messages, err := inbox.ChatMessages(query.Get("before"), 51)
+	page, err := inbox.ConversationPage(query.Get("before"), query.Get("after"), 50)
 	if err != nil {
 		return err
 	}
-	if len(messages) > 50 {
-		messages = messages[1:]
-		v.Older = messages[0].ID
-	}
-	v.Chat = messages
+	v.ChatPage = page
 	v.Quotes = map[string]string{}
-	for index, m := range messages {
-		if m.ReplyTo == "" || (m.Role == "assistant" && index > 0 && messages[index-1].ID == m.ReplyTo) {
+	for index, m := range v.Chat {
+		if m.ReplyTo == "" || (m.Role == "assistant" && index > 0 && v.Chat[index-1].ID == m.ReplyTo) {
 			continue
 		}
 		parent, err := inbox.ChatMessage(m.ReplyTo)

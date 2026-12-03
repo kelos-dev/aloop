@@ -47,6 +47,14 @@ func OpenInbox(path string) (*Inbox, error) {
 				return err
 			}
 		}
+		if tx.Bucket(chatRead) == nil {
+			b, err := tx.CreateBucket(chatRead)
+			if err != nil {
+				return err
+			}
+			// Messages already in the inbox predate read tracking.
+			return b.SetSequence(tx.Bucket(chatLog).Sequence())
+		}
 		return nil
 	})
 	if err != nil {

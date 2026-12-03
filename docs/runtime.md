@@ -16,7 +16,7 @@ One worker runs at a time. It can use tools across up to 32 model steps before m
 
 ## What survives a restart
 
-The bbolt inbox stores pending summaries and references, source cursors, received IDs and effect receipts. It also retains chat messages, notifications and saved preferences. When a notification or chat answer includes a source entry, its ID, reference and summary remain in the transcript after the entry is handled. Original records stay in their source systems. Content quoted in a notification or chat answer persists in the transcript.
+The bbolt inbox stores pending summaries and references, source cursors, received IDs and effect receipts. It also retains chat messages, the shared chat read position, notifications and saved preferences. When a notification or chat answer includes a source entry, its ID, reference and summary remain in the transcript after the entry is handled. Original records stay in their source systems. Content quoted in a notification or chat answer persists in the transcript.
 
 ## Retrying a tool call
 

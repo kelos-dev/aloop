@@ -1,6 +1,7 @@
 package aloop
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -16,10 +17,12 @@ import (
 
 var chatLog = []byte("chat")
 var chatIDs = []byte("chat-ids")
+var chatRead = []byte("chat-read")
 var chatQueue = []byte("chat-queue")
 var ErrChatMessage = errors.New("invalid chat message or reply target")
 
 type ChatMessage struct {
+	Unread  bool      `json:"-"`
 	ID      string    `json:"id"`
 	Role    string    `json:"role"`
 	Text    string    `json:"text"`
@@ -101,6 +104,100 @@ func (i *Inbox) ChatMessages(before string, limit int) ([]ChatMessage, error) {
 	})
 	slices.Reverse(result)
 	return result, err
+}
+
+// MarkChatRead advances the inbox's read position through an incoming message.
+func (i *Inbox) MarkChatRead(id string) error {
+	return i.db.Update(func(tx *bolt.Tx) error {
+		m, err := chatMessage(tx, id)
+		if err != nil {
+			return err
+		}
+		if m.Role == "user" {
+			return ErrChatMessage
+		}
+		position := binary.BigEndian.Uint64(tx.Bucket(chatIDs).Get([]byte(id)))
+		read := tx.Bucket(chatRead)
+		if position <= read.Sequence() {
+			return nil
+		}
+		return read.SetSequence(position)
+	})
+}
+
+// ChatPage holds a window of conversation history and its navigation anchors.
+type ChatPage struct {
+	Chat                      []ChatMessage
+	Older, Later, FirstUnread string
+}
+
+// ConversationPage opens at the first unread message, with recent context when
+// it fits. Before pages backward. After resumes toward the latest messages
+// without skipping any arrivals after the anchor.
+func (i *Inbox) ConversationPage(before, after string, limit int) (ChatPage, error) {
+	var page ChatPage
+	if limit < 1 || (before != "" && after != "") {
+		return page, ErrChatMessage
+	}
+	err := i.db.View(func(tx *bolt.Tx) error {
+		log := tx.Bucket(chatLog)
+		last := log.Sequence()
+		read := tx.Bucket(chatRead).Sequence()
+		cursor := log.Cursor()
+		var firstUnread uint64
+		for k, v := cursor.Seek(binary.BigEndian.AppendUint64(nil, read+1)); k != nil; k, v = cursor.Next() {
+			var m ChatMessage
+			if err := json.Unmarshal(v, &m); err != nil {
+				return err
+			}
+			if m.Role != "user" {
+				firstUnread = binary.BigEndian.Uint64(k)
+				page.FirstUnread = m.ID
+				break
+			}
+		}
+
+		end := last
+		resume := firstUnread
+		if before != "" || after != "" {
+			key := tx.Bucket(chatIDs).Get([]byte(cmp.Or(before, after)))
+			if key == nil {
+				return ErrChatMessage
+			}
+			pos := binary.BigEndian.Uint64(key)
+			if before != "" {
+				end, resume = pos-1, 0
+			} else {
+				resume = pos + 1
+			}
+		}
+		start := uint64(1)
+		if end > uint64(limit) {
+			start = end - uint64(limit) + 1
+		}
+		if resume > 0 && resume < start {
+			start = resume
+			end = start + uint64(limit) - 1
+		}
+		for k, v := cursor.Seek(binary.BigEndian.AppendUint64(nil, start)); k != nil && binary.BigEndian.Uint64(k) <= end; k, v = cursor.Next() {
+			var m ChatMessage
+			if err := json.Unmarshal(v, &m); err != nil {
+				return err
+			}
+			m.Unread = m.Role != "user" && binary.BigEndian.Uint64(k) > read
+			page.Chat = append(page.Chat, m)
+		}
+		if len(page.Chat) > 0 {
+			if start > 1 {
+				page.Older = page.Chat[0].ID
+			}
+			if end < last {
+				page.Later = page.Chat[len(page.Chat)-1].ID
+			}
+		}
+		return nil
+	})
+	return page, err
 }
 
 // Notification identifies an update published in the conversation.

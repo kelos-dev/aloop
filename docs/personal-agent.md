@@ -64,7 +64,9 @@ Dev has Web Push configured. For your own deployment, set `web_push_contact` to 
 
 Open **Chat** in the private dashboard to ask aloop a question. Notifications appear alongside your messages. Type a follow-up directly in the chat composer. For example, after a deadline alert you can ask “What exactly did Maya say?” and aloop can fetch the original from Gmail or Maildir. The configured worker receives the conversation context and any source content it reads.
 
-User messages go directly to the same worker that handles signals. Messages and pending replies survive restarts. The transcript updates automatically while the page is open. Chat can answer from the conversation and read linked emails, including emails whose signals have already been handled. Mailbox-wide search and sending mail are outside its tool set.
+User messages go directly to the same worker that handles signals. Messages and pending replies survive restarts. Chat can answer from the conversation and read linked emails, including emails whose signals have already been handled. Mailbox-wide search and sending mail are outside its tool set.
+
+Chat opens at the **New messages** divider above the first unread reply or notification. When the end of a message comes into view in the active chat tab, aloop saves that read position for all your devices. Use **Later messages** to page through a backlog. The latest page updates automatically and offers **Jump to new messages** if a message arrives while you’re reading further up. Sending a question takes you to the conversation at that turn.
 
 To set a standing preference, say “From now on, notify me immediately about Maya’s email.” Open **Agent preferences** in the sidebar to see the active rules. Ask “Forget the rule about Maya” to remove one. aloop stores each change with its chat acknowledgment in the inbox database. Chat receives the active rules on each turn. Inbox triage and the worker share the same rules for each batch, including after a restart.
 
