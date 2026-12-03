@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -50,6 +51,25 @@ func TestPrivateChat(t *testing.T) {
 	if w := request("GET", "/chat?reply=note:seed", true, "", nil); w.Code != 200 || !strings.Contains(w.Body.String(), "Private &lt;mail&gt;") || strings.Contains(w.Body.String(), "Cancel reply") || strings.Contains(w.Body.String(), "/chat?reply=") {
 		t.Fatal("expected the notification in the ordinary chat view")
 	}
+	read := url.Values{"message": {"note:seed"}}
+	if w := request("POST", "/chat/read", false, "", read); w.Code != http.StatusUnauthorized {
+		t.Fatal("read position requires authentication")
+	}
+	if w := request("POST", "/chat/read", true, "https://other.example", read); w.Code != http.StatusForbidden {
+		t.Fatal("allowed cross-site read update")
+	}
+	for range 2 {
+		w := request("GET", "/chat", true, "", nil)
+		if strings.Count(w.Body.String(), `class="unread-divider"`) != 1 || !strings.Contains(w.Body.String(), `data-message-id="note:seed" data-unread`) {
+			t.Fatal("expected an unread notification across page fetches")
+		}
+	}
+	if w := request("POST", "/chat/read", true, "", read); w.Code != http.StatusNoContent {
+		t.Fatalf("mark read returned %d", w.Code)
+	}
+	if w := request("GET", "/chat", true, "", nil); strings.Contains(w.Body.String(), `class="unread-divider"`) || strings.Contains(w.Body.String(), "data-unread") {
+		t.Fatal("read notification still shows as new")
+	}
 	for range 2 {
 		if w := request("POST", "/chat", true, "https://aloop.example", form); w.Code != 303 {
 			t.Fatalf("send returned %d", w.Code)
@@ -59,10 +79,40 @@ func TestPrivateChat(t *testing.T) {
 	if err != nil || len(messages) != 2 || !messages[1].Pending || messages[1].ReplyTo != "" {
 		t.Fatalf("unexpected conversation %#v %v", messages, err)
 	}
+	for _, id := range []string{"missing", "user:one"} {
+		if w := request("POST", "/chat/read", true, "", url.Values{"message": {id}}); w.Code != http.StatusBadRequest {
+			t.Fatalf("accepted invalid read position %q", id)
+		}
+	}
 	form.Set("reply", "missing")
 	form.Set("request", "two")
 	if w := request("POST", "/chat", true, "https://aloop.example", form); w.Code != 400 {
 		t.Fatal("accepted a nonexistent reply target")
+	}
+}
+
+func TestSendFromUnreadBacklog(t *testing.T) {
+	inbox, err := aloop.OpenInbox(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbox.Close()
+	for n := range 60 {
+		if err := inbox.PublishNotification(strconv.Itoa(n), "Notification"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler := testConsole(t, inbox, Config{Password: "password"})
+	session := sessionRequest(handler, "POST", "/login", url.Values{"password": {"password"}}, nil, "").Result().Cookies()[0]
+	form := url.Values{"request": {"question"}, "message": {"What is new?"}}
+	send := sessionRequest(handler, "POST", "/chat", form, session, "")
+	location, err := send.Result().Location()
+	if err != nil || send.Code != http.StatusSeeOther {
+		t.Fatalf("send returned %d, location %v: %v", send.Code, location, err)
+	}
+	page := sessionRequest(handler, "GET", location.RequestURI(), nil, session, "")
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), `data-message-id="user:question"`) || strings.Contains(page.Body.String(), `href="/chat?after=`) {
+		t.Fatal("expected the sent question on the latest page")
 	}
 }
 

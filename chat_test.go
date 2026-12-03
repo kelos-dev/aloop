@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	bolt "go.etcd.io/bbolt"
 )
 
 func TestConversationUsesDigestSources(t *testing.T) {
@@ -299,5 +301,94 @@ func TestPublishNotificationReplay(t *testing.T) {
 	notes, err := inbox.RecentNotifications(10)
 	if err != nil || len(notes) != 1 || notes[0].Key != key || !notes[0].Sent.Equal(first.Sent) {
 		t.Fatalf("notifications %+v, error %v", notes, err)
+	}
+}
+
+func TestChatReadPosition(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	inbox, err := OpenInbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inbox.SendChat("one", "Question", ""); err != nil {
+		t.Fatal(err)
+	}
+	q, err := inbox.nextChat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inbox.answerChat(q, "Answer", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"a", "b", "c", "d"} {
+		if err := inbox.PublishNotification(key, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page := func(before, after string, limit int) ChatPage {
+		t.Helper()
+		p, err := inbox.ConversationPage(before, after, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	p := page("", "", 2)
+	if p.FirstUnread != "answer:user:one" || len(p.Chat) != 2 || p.Chat[0].ID != p.FirstUnread || !p.Chat[0].Unread || p.Later != "note:a" {
+		t.Fatalf("opening unread backlog: %+v", p)
+	}
+	history := page(p.Older, "", 2)
+	if len(history.Chat) != 1 || history.Chat[0].ID != q.ID || history.Chat[0].Unread {
+		t.Fatalf("earlier history: %+v", history)
+	}
+	next := page("", p.Later, 2)
+	if len(next.Chat) != 2 || next.Chat[0].ID != "note:b" || next.Later != "note:c" {
+		t.Fatalf("later history: %+v", next)
+	}
+	for _, id := range []string{"note:c", "note:c", "note:a"} {
+		if err := inbox.MarkChatRead(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := inbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	inbox, err = OpenInbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbox.Close()
+	p = page("", "", 2)
+	if p.FirstUnread != "note:d" || len(p.Chat) != 2 || p.Chat[0].Unread || !p.Chat[1].Unread || p.Later != "" {
+		t.Fatalf("restored position: %+v", p)
+	}
+}
+
+func TestReadTrackingStartsAfterExistingHistory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	inbox, err := OpenInbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inbox.PublishNotification("past", "Already in history"); err != nil {
+		t.Fatal(err)
+	}
+	if err := inbox.db.Update(func(tx *bolt.Tx) error { return tx.DeleteBucket(chatRead) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := inbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	inbox, err = OpenInbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbox.Close()
+	if err := inbox.PublishNotification("arrival", "New arrival"); err != nil {
+		t.Fatal(err)
+	}
+	page, err := inbox.ConversationPage("", "", 10)
+	if err != nil || len(page.Chat) != 2 || page.Chat[0].Unread || page.FirstUnread != "note:arrival" {
+		t.Fatalf("read position after upgrade: %+v, %v", page, err)
 	}
 }

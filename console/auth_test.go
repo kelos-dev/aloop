@@ -184,7 +184,7 @@ func TestSignInAndSendAfterRevocation(t *testing.T) {
 	draft.Set("remember", "on")
 	w := post()
 	cookies := w.Result().Cookies()
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/chat#compose" || len(cookies) != 1 || cookies[0].MaxAge != int(rememberedLifetime.Seconds()) {
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/chat?after=user%3Asaved-turn#compose" || len(cookies) != 1 || cookies[0].MaxAge != int(rememberedLifetime.Seconds()) {
 		t.Fatalf("sign in and send: %d", w.Code)
 	}
 	session = cookies[0]

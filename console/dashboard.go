@@ -26,6 +26,7 @@ type group struct {
 }
 
 type view struct {
+	aloop.ChatPage
 	Quotes                                        map[string]string
 	Title, Path, Time, Date, Daily, Zone, Filter  string
 	Received, Pending, Handled, Deferred, Effects int
@@ -33,10 +34,9 @@ type view struct {
 	Signals                                       []aloop.PendingSignal
 	Messages                                      []aloop.Notification
 	Preferences                                   []aloop.Preference
-	Chat                                          []aloop.ChatMessage
 	Reply                                         *aloop.ChatMessage
 	Draft                                         *chatDraft
-	RequestID, Older, PushPublicKey               string
+	RequestID, PushPublicKey                      string
 	Location                                      *time.Location
 	Locked, SignedIn, LoginFailed, Remember       bool
 	ReturnTo                                      string
