@@ -77,7 +77,7 @@ For function-based integrations, wrap a collector in `aloop.SignalSourceFunc` or
 
 ## Allow reads from chat
 
-At registration, wrap each tool you want chat to use in `aloop.ChatRead(tool)`. In the example, after a deployment notification, a user can ask “Show me the logs” in chat and chat can call `read_logs` on that deployment. Plain registrations remain available to the signal worker. The constructor rejects a chat read declared with `Effect: true`.
+At registration, wrap each source-bound tool you want chat to use in `aloop.ChatRead(tool)`. In the example, after a deployment notification, a user can ask “Show me the logs” in chat and chat can call `read_logs` on that deployment. For a read-only lookup that runs without an entry, use `aloop.ChatLookup(tool)`. Chat advertises it with `"lookup":true`, and the model omits `entry` when calling it. Signal workers can call the same lookup while handling an entry. Plain registrations remain available to the signal worker. The constructor rejects a chat read declared with `Effect: true`.
 
 Custom model backends can request a chat read with the same `tool`, `entry`, and `args` fields used by the signal worker. Chat supplies a `tools` catalog and a `read_results` list containing the calls and their results or recoverable errors.
 

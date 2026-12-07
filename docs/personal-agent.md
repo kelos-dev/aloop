@@ -32,7 +32,7 @@ The first command collects available signals and runs one snapshot, including an
 
 ## Connect Gmail and optional Google Drive
 
-Open the private **Signal inbox**, choose **Connect with Google**, and approve read access to Gmail. Select **Also allow reading linked Google Docs** before connecting if you want the worker to read Docs. The inbox shows the connected account and granted access after Google redirects you back. You can reconnect from the same panel. [Dev signal inbox](https://dev-aloop.kelos.dev/inbox)
+Open the private **Signal inbox**, choose **Connect with Google**, and approve read access to Gmail. Select **Also allow reading Google Docs and monitoring changes** before connecting. In Chat, ask “Find the onboarding plan and summarize it,” paste a Google Docs link, or ask which docs changed recently. Search returns up to ten matches in relevance order, including accessible shared Docs. The recent list is sorted by modification time, newest first. The agent reads document text on request, up to 16 KiB per document. The inbox shows the connected account and granted access after Google redirects you back. You can reconnect from the same panel. [Dev signal inbox](https://dev-aloop.kelos.dev/inbox)
 
 The operator configures a Google OAuth application once:
 
@@ -43,6 +43,8 @@ The operator configures a Google OAuth application once:
 For local use, set `google_redirect_url` to a registered callback such as `http://localhost:8080/oauth/google/callback`, set `web_listen`, supply the client JSON through `GOOGLE_OAUTH_CLIENT_JSON`, and set the dashboard password. You can omit `maildir` when Google is configured.
 
 The first grant records the current Gmail mailbox position. Subsequent mail provides short signals to triage. The worker can fetch a body with `read_email` and, with Drive consent, export text by Google Doc ID with `read_google_doc`. The configured model providers receive those summaries and any content fetched during a run. Inbox cursors survive restarts. If Gmail expires a cursor, aloop checks inbox messages received since the saved position.
+
+With Drive access, the first successful poll saves the current position in the account’s Drive change feed. Later polls publish a `google_doc` signal when Drive reports a new or updated version of an accessible Google Doc, including shared Docs. The signal contains the file ID, title, and link. Moves to trash are labeled when Drive includes the document metadata. Files removed from the account and other file types are skipped. Changes to the same Doc between polls can appear as one update. The saved position survives restarts. Triage uses the standing prompt and preferences to decide whether to notify you about a change.
 
 aloop stores the offline grant in a mode-0600 file beside the inbox database on its persistent volume. Access tokens refresh automatically. If Google expires or revokes the grant, use **Reconnect with Google**. External apps in Testing typically receive seven-day refresh tokens. [Google web authorization](https://developers.google.com/identity/protocols/oauth2/web-server) · [Google token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)
 

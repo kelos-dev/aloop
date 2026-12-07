@@ -245,17 +245,26 @@ func TestChatReadSelection(t *testing.T) {
 	if _, err := New(inbox, "test", time.UTC, triage, replies(t), ChatRead(write)); err == nil {
 		t.Fatal("accepted effect tool for chat")
 	}
+	if _, err := New(inbox, "test", time.UTC, triage, replies(t), ChatLookup(write)); err == nil {
+		t.Fatal("accepted effect tool for chat lookup")
+	}
+	lookup := ToolSpec{Name: "lookup"}.Bind(neverCall)
 	read := ToolSpec{Name: "read", Parameters: []string{"part"}}.Bind(func(_ context.Context, c Call) (string, error) {
 		return c.Args["part"], nil
 	})
 	mail := ToolSpec{Name: "read_email"}.Bind(neverCall)
-	agent, err := New(inbox, "test", time.UTC, triage, replies(t), ChatRead(read), mail, write)
+	agent, err := New(inbox, "test", time.UTC, triage, replies(t), ChatRead(read), ChatLookup(lookup), mail, write)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, ok := agent.specs["lookup"]; !ok {
+		t.Fatal("missing lookup in signal worker tools")
 	}
 	sources := map[string]Entry{"event": {ID: "event"}}
 	for _, c := range []toolCall{
 		{Tool: "read_email", Entry: "event"},
+		{Tool: "read"},
+		{Tool: "lookup", Entry: "event"},
 		{Tool: "write", Entry: "event"},
 		{Tool: "read", Entry: "unrelated", Args: map[string]string{"part": "one"}},
 		{Tool: "read", Entry: "event", Args: map[string]string{"other": "one"}},
