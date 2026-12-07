@@ -268,7 +268,7 @@ func TestGmailExpiredHistoryRetry(t *testing.T) {
 		t.Fatalf("status=%+v err=%v", status, err)
 	}
 	for _, tool := range Tools(MailSources{Google: g}, nil, nil) {
-		if tool.Spec().Name == "read_google_doc" {
+		if tool.Spec().Name == "read_google_doc" || tool.Spec().Name == "list_recent_google_docs" {
 			if _, err := tool.Run(t.Context(), aloop.Call{}); err == nil {
 				t.Fatal("Drive should require consent")
 			}
@@ -340,5 +340,79 @@ func TestGoogleAuthorizationFailures(t *testing.T) {
 	err = g.Connect(t.Context(), inbox, "code", "verifier", false)
 	if err == nil || !strings.Contains(err.Error(), "invalid_client") || strings.Contains(err.Error(), "private details") {
 		t.Fatalf("unexpected exchange error %v", err)
+	}
+}
+
+func TestChatListsRecentGoogleDocs(t *testing.T) {
+	const link = "https://docs.google.com/document/d/agenda/edit"
+	g := testGoogle(t, true, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Host != "www.googleapis.com" || r.URL.Path != "/drive/v3/files" ||
+			q.Get("q") != "trashed = false and mimeType = 'application/vnd.google-apps.document'" ||
+			q.Get("orderBy") != "modifiedTime desc" || q.Get("includeItemsFromAllDrives") != "true" ||
+			q.Get("supportsAllDrives") != "true" || q.Get("fields") != "nextPageToken,files(id,name,modifiedTime,webViewLink)" {
+			t.Fatalf("unexpected Drive request: %v", r.URL)
+		}
+		switch q.Get("pageToken") {
+		case "":
+			if q.Get("pageSize") != "10" {
+				t.Fatalf("unexpected first page size: %v", q)
+			}
+			fmt.Fprintf(w, `{"files":[{"name":"Agenda","modifiedTime":"2026-12-07T12:00:00Z","webViewLink":%q}],"nextPageToken":"next"}`, link)
+		case "next":
+			if q.Get("pageSize") != "9" {
+				t.Fatalf("unexpected second page size: %v", q)
+			}
+			fmt.Fprint(w, `{"files":[{"name":"Minutes","modifiedTime":"2026-12-06T11:00:00Z","webViewLink":"https://docs.google.com/document/d/minutes/edit"}]}`)
+		default:
+			t.Fatalf("unexpected page token: %v", q)
+		}
+	})
+	inbox, err := aloop.OpenInbox(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbox.Close()
+	worker := modelFunc(func(_ context.Context, _ string, input any) (json.RawMessage, error) {
+		turn := input.(map[string]any)
+		var state struct {
+			Tools   map[string]struct{ Lookup bool }
+			Results []struct{ Result string } `json:"read_results"`
+		}
+		data, err := json.Marshal(turn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(data, &state); err != nil {
+			t.Fatal(err)
+		}
+		if !state.Tools["list_recent_google_docs"].Lookup {
+			t.Fatal("recent docs lookup was not advertised")
+		}
+		if len(state.Results) == 0 {
+			return json.RawMessage(`{"tool":"list_recent_google_docs"}`), nil
+		}
+		var docs []struct{ Name, ModifiedTime, WebViewLink string }
+		if err := json.Unmarshal([]byte(state.Results[0].Result), &docs); err != nil {
+			t.Fatal(err)
+		}
+		if len(docs) != 2 || docs[0].Name != "Agenda" || docs[0].ModifiedTime != "2026-12-07T12:00:00Z" || docs[0].WebViewLink != link || docs[1].Name != "Minutes" {
+			t.Fatalf("unexpected listing: %+v", docs)
+		}
+		return json.Marshal(map[string]string{"answer": docs[0].Name + " " + docs[0].WebViewLink})
+	})
+	agent, err := aloop.New(inbox, "Help with Google Docs", time.UTC, aloop.PromptTriage(worker), worker, Tools(MailSources{Google: g}, nil, nil)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inbox.SendChat("docs", "Which Google Docs were updated recently?", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	answer, err := inbox.ChatMessage("answer:user:docs")
+	if err != nil || answer.Text != "Agenda "+link || len(answer.Sources) != 0 {
+		t.Fatalf("answer: %+v, error: %v", answer, err)
 	}
 }

@@ -80,7 +80,7 @@
         <header><h2 id="gmail-title"><i aria-hidden="true" class="icon mail"></i> Gmail</h2><span class="tag">{{if .GoogleEmail}}Connected{{else}}Not connected{{end}}</span></header>
         <p>{{if .GoogleEmail}}{{.GoogleEmail}} · {{if .DriveConnected}}Gmail and Google Docs{{else}}Gmail only{{end}}{{else}}Connect your inbox so aloop can review incoming mail.{{end}}</p>
         <form method="post" action="/oauth/google/connect">
-          <label><input type="checkbox" name="drive" {{if .DriveConnected}}checked{{end}}> Also allow reading linked Google Docs</label>
+          <label><input type="checkbox" name="drive" {{if .DriveConnected}}checked{{end}}> Also allow reading Google Docs and monitoring changes</label>
           <button type="submit">{{if .GoogleEmail}}Reconnect with Google{{else}}Connect with Google{{end}}</button>
         </form>
         {{if .GoogleMessage}}<p role="status">{{.GoogleMessage}}</p>{{end}}

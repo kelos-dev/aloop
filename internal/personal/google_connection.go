@@ -93,7 +93,13 @@ func (g *GoogleConnection) Current() *Google {
 
 func (g *GoogleConnection) Collect(ctx context.Context, sink aloop.SignalSink) error {
 	if account := g.Current(); account != nil {
-		return account.Collect(ctx, sink)
+		mailErr := account.Collect(ctx, sink)
+		if account.drive {
+			if err := account.collectDocs(ctx, sink); err != nil {
+				return errors.Join(mailErr, fmt.Errorf("collect Google Docs changes: %w", err))
+			}
+		}
+		return mailErr
 	}
 	return nil
 }

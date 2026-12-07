@@ -146,7 +146,11 @@ func Tools(m MailSources, t *Tasks, n *Notifications) []aloop.Tool {
 		aloop.ToolSpec{Name: "notify", Description: "Send the user a text notification", Parameters: []string{"message"}, Effect: true}.Bind(n.Send),
 	}
 	if m.Google != nil {
-		tools = append(tools, aloop.ToolSpec{Name: "read_google_doc", Description: "Read the text of a Google Doc by its Drive file ID from a document link", Parameters: []string{"id"}}.Bind(m.readDoc))
+		tools = append(tools,
+			aloop.ChatLookup(aloop.ToolSpec{Name: "list_recent_google_docs", Description: "List the ten most recently modified Google Docs with their titles, modification times and links"}.Bind(m.Google.listDocs)),
+			aloop.ChatLookup(aloop.ToolSpec{Name: "search_google_docs", Description: "Find accessible Google Docs by a title or text term and return up to ten matches with IDs and links", Parameters: []string{"query"}}.Bind(m.Google.listDocs)),
+			aloop.ChatLookup(aloop.ToolSpec{Name: "read_google_doc", Description: "Read the text of a Google Doc by its Drive file ID from a document link", Parameters: []string{"id"}}.Bind(m.readDoc)),
+		)
 	}
 	if t == nil {
 		return tools

@@ -39,7 +39,7 @@ type Agent struct {
 	worker    Model
 	tools     map[string]Tool
 	specs     map[string]ToolSpec
-	chatReads map[string]ToolSpec
+	chatReads map[string]chatToolSpec
 }
 
 func New(inbox *Inbox, prompt string, location *time.Location, triage Triage, worker Model, tools ...Tool) (*Agent, error) {
@@ -49,7 +49,7 @@ func New(inbox *Inbox, prompt string, location *time.Location, triage Triage, wo
 	a := &Agent{
 		inbox: inbox, prompt: prompt, location: location,
 		triage: triage, worker: worker,
-		tools: make(map[string]Tool), specs: make(map[string]ToolSpec), chatReads: make(map[string]ToolSpec),
+		tools: make(map[string]Tool), specs: make(map[string]ToolSpec), chatReads: make(map[string]chatToolSpec),
 	}
 	for _, tool := range tools {
 		if tool == nil {
@@ -67,11 +67,11 @@ func New(inbox *Inbox, prompt string, location *time.Location, triage Triage, wo
 			}
 			names[name] = true
 		}
-		if _, ok := tool.(chatReadTool); ok {
+		if chat, ok := tool.(chatReadTool); ok {
 			if t.Effect {
 				return nil, fmt.Errorf("effect tool %q cannot be used in chat", t.Name)
 			}
-			a.chatReads[t.Name] = t
+			a.chatReads[t.Name] = chatToolSpec{ToolSpec: t, Lookup: chat.lookup}
 		}
 		a.tools[t.Name] = tool
 		a.specs[t.Name] = t

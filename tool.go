@@ -20,10 +20,27 @@ func ChatRead(tool Tool) Tool {
 	if tool == nil {
 		return nil
 	}
-	return chatReadTool{tool}
+	return chatReadTool{Tool: tool}
 }
 
-type chatReadTool struct{ Tool }
+// ChatLookup registers a read-only tool for chat questions that need no source entry.
+// Chat calls receive a zero Entry. Signal workers can call the tool with a triggering entry.
+func ChatLookup(tool Tool) Tool {
+	if tool == nil {
+		return nil
+	}
+	return chatReadTool{Tool: tool, lookup: true}
+}
+
+type chatReadTool struct {
+	Tool
+	lookup bool
+}
+
+type chatToolSpec struct {
+	ToolSpec
+	Lookup bool `json:"lookup,omitempty"`
+}
 
 // ToolSpec is the metadata advertised to the worker. Parameters are required
 // strings. An effect uses a durable receipt keyed by entry ID and tool name.
