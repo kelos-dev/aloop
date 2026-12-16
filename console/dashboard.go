@@ -41,7 +41,8 @@ type view struct {
 	Locked, SignedIn, LoginFailed, Remember       bool
 	ReturnTo                                      string
 	PrivateEnabled                                bool
-	GoogleConfigured, DriveConnected              bool
+	GoogleConfigured                              bool
+	DriveConnected, CalendarConnected             bool
 	GoogleEmail, GoogleMessage                    string
 }
 
@@ -129,7 +130,7 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 		v.Title = map[string]string{"/": "Overview", "/inbox": "Signal inbox", "/notifications": "Notifications", "/chat": "Chat", "/preferences": "Agent preferences"}[v.Path]
 		if v.Path == "/inbox" && !v.Locked && cfg.Google != nil {
 			v.GoogleConfigured = true
-			v.GoogleEmail, v.DriveConnected = cfg.Google.Status()
+			v.GoogleEmail, v.DriveConnected, v.CalendarConnected = cfg.Google.Status()
 			v.GoogleMessage = googleMessage(r.URL.Query().Get("google"))
 		}
 		var err error
@@ -193,9 +194,9 @@ func (v *view) summarize(s aloop.InboxStatus, filter string) {
 			v.Signals = append(v.Signals, signal)
 		}
 	}
-	v.Sources = []group{{"Email", "mail", sources["email"]}, {"Daily schedule", "calendar", sources["schedule"]}}
+	v.Sources = []group{{"Email", "mail", sources["email"]}, {"Google Calendar", "calendar", sources["google_calendar"]}, {"Daily schedule", "calendar", sources["schedule"]}}
 	v.Sources = slices.DeleteFunc(v.Sources, func(g group) bool { return g.Count == 0 })
-	if other := v.Pending - sources["email"] - sources["schedule"]; other > 0 {
+	if other := v.Pending - sources["email"] - sources["google_calendar"] - sources["schedule"]; other > 0 {
 		v.Sources = append(v.Sources, group{"Other signals", "signal", other})
 	}
 	for _, count := range s.Effects {

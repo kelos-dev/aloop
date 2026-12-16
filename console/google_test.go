@@ -25,6 +25,7 @@ func TestDashboardGoogleConsent(t *testing.T) {
 	const callback = origin + personal.GoogleCallback
 	const gmail = "https://www.googleapis.com/auth/gmail.readonly"
 	const drive = "https://www.googleapis.com/auth/drive.readonly"
+	const calendar = "https://www.googleapis.com/auth/calendar.events.readonly"
 	const app = `{"web":{"client_id":"app","client_secret":"app-secret","redirect_uris":["` + callback + `"]}}`
 	dir := t.TempDir()
 	path := filepath.Join(dir, "grant.json")
@@ -34,7 +35,7 @@ func TestDashboardGoogleConsent(t *testing.T) {
 	}
 	defer inbox.Close()
 	var challenge string
-	granted := gmail + " " + drive
+	granted := gmail + " " + drive + " " + calendar
 	exchanges := 0
 	client := &http.Client{Transport: googleHTTP(func(r *http.Request) (*http.Response, error) {
 		w := httptest.NewRecorder()
@@ -109,14 +110,18 @@ func TestDashboardGoogleConsent(t *testing.T) {
 			t.Fatal("untrusted consent initiation was accepted")
 		}
 	}
-	start := func(withDrive bool) (string, *http.Cookie) {
-		form := ""
+	start := func(withDrive, withCalendar bool) (string, *http.Cookie) {
+		form := url.Values{}
 		want := gmail
 		if withDrive {
-			form = "drive=on"
+			form.Set("drive", "on")
 			want += " " + drive
 		}
-		r := request("POST", "/oauth/google/connect", origin, form, true, nil)
+		if withCalendar {
+			form.Set("calendar", "on")
+			want += " " + calendar
+		}
+		r := request("POST", "/oauth/google/connect", origin, form.Encode(), true, nil)
 		loc, err := r.Location()
 		if err != nil || r.StatusCode != 303 || loc.Host != "accounts.google.com" {
 			t.Fatal("missing Google consent redirect")
@@ -132,7 +137,7 @@ func TestDashboardGoogleConsent(t *testing.T) {
 		}
 		return personal.GoogleCallback + "?code=fixture&state=" + url.QueryEscape(c.Value), c
 	}
-	pathAndQuery, c := start(true)
+	pathAndQuery, c := start(true, true)
 	for _, tc := range []struct {
 		cookie *http.Cookie
 		auth   bool
@@ -153,7 +158,7 @@ func TestDashboardGoogleConsent(t *testing.T) {
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0600 {
 		t.Fatal("grant requires a private file")
 	}
-	if email, docs := open().Status(); email != "user@example.com" || !docs {
+	if email, docs, events := open().Status(); email != "user@example.com" || !docs || !events {
 		t.Fatal("account did not survive restart")
 	}
 	if cursor, err := inbox.Cursor("gmail:user@example.com"); err != nil || !strings.HasPrefix(cursor, "100/") {
@@ -164,19 +169,33 @@ func TestDashboardGoogleConsent(t *testing.T) {
 	if err != nil || !strings.Contains(string(page), "user@example.com") || strings.Contains(string(page), "refresh-private") {
 		t.Fatal("incorrect private connection status")
 	}
+	if !strings.Contains(string(page), `name="calendar" checked`) || !strings.Contains(string(page), "Gmail · Google Docs · Google Calendar") {
+		t.Fatal("missing Calendar access on the reconnect form")
+	}
 	granted = drive
-	pathAndQuery, c = start(false)
+	pathAndQuery, c = start(false, false)
 	r = request("GET", pathAndQuery, "", "", true, c)
 	if r.Header.Get("Location") != "/inbox?google=failed" {
 		t.Fatal("accepted a grant without Gmail access")
 	}
-	if _, docs := connection.Status(); !docs {
+	if _, docs, events := connection.Status(); !docs || !events {
 		t.Fatal("unsuccessful consent replaced the working grant")
 	}
-	granted = gmail
-	pathAndQuery, c = start(true)
+	granted = gmail + " " + calendar
+	pathAndQuery, c = start(true, false)
 	request("GET", pathAndQuery, "", "", true, c)
-	if email, docs := open().Status(); email == "" || docs {
-		t.Fatal("enabled Drive without user consent")
+	if email, docs, events := open().Status(); email == "" || docs || events {
+		t.Fatal("enabled ungranted Drive or unrequested Calendar access")
+	}
+	pathAndQuery, c = start(false, true)
+	request("GET", pathAndQuery, "", "", true, c)
+	if _, docs, events := open().Status(); docs || !events {
+		t.Fatal("Calendar access should be independent of Drive")
+	}
+	granted = gmail + " " + drive
+	pathAndQuery, c = start(true, true)
+	request("GET", pathAndQuery, "", "", true, c)
+	if _, docs, events := open().Status(); !docs || events {
+		t.Fatal("enabled Calendar without user consent")
 	}
 }

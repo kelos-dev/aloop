@@ -23,14 +23,15 @@ import (
 
 const gmailScope = "https://www.googleapis.com/auth/gmail.readonly"
 const driveScope = "https://www.googleapis.com/auth/drive.readonly"
+const calendarScope = "https://www.googleapis.com/auth/calendar.events.readonly"
 const GoogleCallback = "/oauth/google/callback"
 
 type googleGrant struct {
 	ClientID, Email, RefreshToken string
-	Drive                         bool
+	Drive, Calendar               bool
 }
 
-// GoogleConnection supplies a stable client for each mail collection or tool call.
+// GoogleConnection supplies a stable client for each poll or tool call.
 type GoogleConnection struct {
 	config  oauth2.Config
 	ctx     context.Context
@@ -81,7 +82,7 @@ func OpenGoogleConnection(ctx context.Context, appJSON, redirect, path string, c
 }
 
 func (g *GoogleConnection) account(token *oauth2.Token, grant googleGrant) *Google {
-	return &Google{client: g.config.Client(g.ctx, token), drive: grant.Drive, email: grant.Email}
+	return &Google{client: g.config.Client(g.ctx, token), drive: grant.Drive, calendar: grant.Calendar, email: grant.Email}
 }
 
 func (g *GoogleConnection) Current() *Google {
@@ -93,36 +94,44 @@ func (g *GoogleConnection) Current() *Google {
 
 func (g *GoogleConnection) Collect(ctx context.Context, sink aloop.SignalSink) error {
 	if account := g.Current(); account != nil {
-		mailErr := account.Collect(ctx, sink)
+		err := account.Collect(ctx, sink)
 		if account.drive {
-			if err := account.collectDocs(ctx, sink); err != nil {
-				return errors.Join(mailErr, fmt.Errorf("collect Google Docs changes: %w", err))
+			if docsErr := account.collectDocs(ctx, sink); docsErr != nil {
+				err = errors.Join(err, fmt.Errorf("collect Google Docs changes: %w", docsErr))
 			}
 		}
-		return mailErr
+		if account.calendar {
+			if calErr := account.collectCalendar(ctx, sink, time.Now()); calErr != nil {
+				err = errors.Join(err, fmt.Errorf("collect Google Calendar events: %w", calErr))
+			}
+		}
+		return err
 	}
 	return nil
 }
 
-func (g *GoogleConnection) Status() (string, bool) {
+func (g *GoogleConnection) Status() (email string, drive, calendar bool) {
 	if account := g.Current(); account != nil {
-		return account.email, account.drive
+		return account.email, account.drive, account.calendar
 	}
-	return "", false
+	return "", false, false
 }
 
 func (g *GoogleConnection) RedirectURL() string { return g.config.RedirectURL }
 
-func (g *GoogleConnection) ConsentURL(state, verifier string, drive bool) string {
+func (g *GoogleConnection) ConsentURL(state, verifier string, drive, calendar bool) string {
 	config := g.config
 	config.Scopes = []string{gmailScope}
 	if drive {
 		config.Scopes = append(config.Scopes, driveScope)
 	}
+	if calendar {
+		config.Scopes = append(config.Scopes, calendarScope)
+	}
 	return config.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent"), oauth2.S256ChallengeOption(verifier))
 }
 
-func (g *GoogleConnection) Connect(ctx context.Context, inbox *aloop.Inbox, code, verifier string, drive bool) error {
+func (g *GoogleConnection) Connect(ctx context.Context, inbox *aloop.Inbox, code, verifier string, drive, calendar bool) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, g.ctx.Value(oauth2.HTTPClient))
@@ -140,8 +149,9 @@ func (g *GoogleConnection) Connect(ctx context.Context, inbox *aloop.Inbox, code
 			return errors.New("Gmail read access is required. Please connect again.")
 		}
 		drive = drive && slices.Contains(scopes, driveScope)
+		calendar = calendar && slices.Contains(scopes, calendarScope)
 	}
-	grant := googleGrant{ClientID: g.config.ClientID, RefreshToken: token.RefreshToken, Drive: drive}
+	grant := googleGrant{ClientID: g.config.ClientID, RefreshToken: token.RefreshToken, Drive: drive, Calendar: calendar}
 	account := g.account(token, grant)
 	started := time.Now().Unix()
 	profile, err := account.profile(ctx)

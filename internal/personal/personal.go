@@ -150,6 +150,8 @@ func Tools(m MailSources, t *Tasks, n *Notifications) []aloop.Tool {
 			aloop.ChatLookup(aloop.ToolSpec{Name: "list_recent_google_docs", Description: "List the ten most recently modified Google Docs with their titles, modification times and links"}.Bind(m.Google.listDocs)),
 			aloop.ChatLookup(aloop.ToolSpec{Name: "search_google_docs", Description: "Find accessible Google Docs by a title or text term and return up to ten matches with IDs and links", Parameters: []string{"query"}}.Bind(m.Google.listDocs)),
 			aloop.ChatLookup(aloop.ToolSpec{Name: "read_google_doc", Description: "Read the text of a Google Doc by its Drive file ID from a document link", Parameters: []string{"id"}}.Bind(m.readDoc)),
+			aloop.ChatLookup(aloop.ToolSpec{Name: "list_google_calendar_events", Description: "Get the user's schedule from their primary Google Calendar. Supply RFC3339 start and end times with offsets. Returns up to 25 overlapping events in start order. All-day end dates are exclusive. Narrow the range if truncated.", Parameters: []string{"start", "end"}}.Bind(m.Google.listCalendarEvents)),
+			aloop.ChatLookup(aloop.ToolSpec{Name: "read_google_calendar_event", Description: "Read a primary Google Calendar event including its description and meeting link by ID from a listing or signal ref", Parameters: []string{"id"}}.Bind(m.Google.readCalendarEvent)),
 		)
 	}
 	if t == nil {

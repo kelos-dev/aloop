@@ -65,4 +65,4 @@ go run ./cmd/aloop -once
 go run ./cmd/aloop
 ```
 
-Notifications appear on stdout and in `./notifications/`. For Gmail, the dashboard, or other model providers, see the [personal agent guide](docs/personal-agent.md). For testing and deployment, see the [developer documentation](docs/README.md).
+Notifications appear on stdout and in `./notifications/`. For Gmail, Google Docs, Google Calendar, the dashboard, or other model providers, see the [personal agent guide](docs/personal-agent.md). For testing and deployment, see the [developer documentation](docs/README.md).
