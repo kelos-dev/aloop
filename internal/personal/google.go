@@ -16,9 +16,10 @@ import (
 )
 
 type Google struct {
-	client *http.Client
-	drive  bool
-	email  string
+	client   *http.Client
+	drive    bool
+	calendar bool
+	email    string
 }
 
 type googleStatus int
@@ -77,11 +78,11 @@ func (g *Google) gmailJSON(ctx context.Context, path string, query url.Values, o
 	return json.NewDecoder(body).Decode(out)
 }
 
-var googleFileID = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+var googleResourceID = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 func (g *Google) readDoc(ctx context.Context, c aloop.Call) (string, error) {
 	id := c.Args["id"]
-	if !googleFileID.MatchString(id) {
+	if !googleResourceID.MatchString(id) {
 		return "", aloop.ToolError("supply the file ID from a Google Docs link")
 	}
 	body, err := g.get(ctx, "https://www.googleapis.com/drive/v3/files/"+id+"/export", url.Values{"mimeType": {"text/plain"}})

@@ -30,23 +30,39 @@ go run ./cmd/aloop -config aloop.json
 
 The first command collects available signals and runs one snapshot, including any selected tool actions. The second keeps running. The poll interval defaults to 30 seconds. On the first poll at or after the configured local time, the scheduler emits that day's digest signal. Its stable date key prevents duplicates across restarts. Both models receive the current time in the configured time zone.
 
-## Connect Gmail and optional Google Drive
+## Connect Gmail, Google Docs, and Google Calendar
 
-Open the private **Signal inbox**, choose **Connect with Google**, and approve read access to Gmail. Select **Also allow reading Google Docs and monitoring changes** before connecting. In Chat, ask “Find the onboarding plan and summarize it,” paste a Google Docs link, or ask which docs changed recently. Search returns up to ten matches in relevance order, including accessible shared Docs. The recent list is sorted by modification time, newest first. The agent reads document text on request, up to 16 KiB per document. The inbox shows the connected account and granted access after Google redirects you back. You can reconnect from the same panel. [Dev signal inbox](https://dev-aloop.kelos.dev/inbox)
+Open the private **Signal inbox**. Gmail read access is required. Select Google Docs, Google Calendar, or both if you want aloop to read them and monitor changes. Choose **Connect with Google** and approve the permissions. The inbox shows the connected account and granted access when you return. To change access, adjust the checkboxes and choose **Reconnect with Google**. [Dev signal inbox](https://dev-aloop.kelos.dev/inbox)
 
-The operator configures a Google OAuth application once:
+The operator configures a Google OAuth application once.
 
-1. In Google Cloud, enable the **Gmail API** and optionally the **Google Drive API**. Configure the consent screen and add your account as a test user if the app is in Testing.
+1. In Google Cloud, enable the **Gmail API**. Enable the **Google Drive API** for Docs and the **Google Calendar API** for Calendar as needed. Configure the consent screen and add your account as a test user if the app is in Testing.
 2. Create a **Web application** OAuth client. Add `https://dev-aloop.kelos.dev/oauth/google/callback` as an authorized redirect URI, save, and download the client JSON. [Google Cloud credentials](https://console.cloud.google.com/apis/credentials)
 3. In the repository settings, open **Environments → dev → Environment secrets**. Save the downloaded Web application JSON as `GOOGLE_OAUTH_CLIENT_JSON`. Deploy the PR on merge, or rerun **Deploy to Dev** on main after changing the setting.
 
 For local use, set `google_redirect_url` to a registered callback such as `http://localhost:8080/oauth/google/callback`, set `web_listen`, supply the client JSON through `GOOGLE_OAUTH_CLIENT_JSON`, and set the dashboard password. You can omit `maildir` when Google is configured.
 
-The first grant records the current Gmail mailbox position. Subsequent mail provides short signals to triage. The worker can fetch a body with `read_email` and, with Drive consent, export text by Google Doc ID with `read_google_doc`. The configured model providers receive those summaries and any content fetched during a run. Inbox cursors survive restarts. If Gmail expires a cursor, aloop checks inbox messages received since the saved position.
+aloop stores the offline grant in a mode-0600 file beside the inbox database on its persistent volume. Access tokens refresh automatically. If Google expires or revokes the grant, use **Reconnect with Google**. External apps in Testing typically receive seven-day refresh tokens. [Google web authorization](https://developers.google.com/identity/protocols/oauth2/web-server) · [Google token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)
+
+Your configured model providers receive signal summaries and any content fetched during a run. Inbox cursors survive restarts. The first grant records the current Gmail mailbox position. Subsequent mail provides short signals to triage. The worker can fetch a body with `read_email`. If Gmail expires a cursor, aloop checks inbox messages received since the saved position.
+
+### Google Docs
+
+In Chat, ask “Find the onboarding plan and summarize it,” paste a Google Docs link, or ask which docs changed recently. Search returns up to ten matches in relevance order, including accessible shared Docs. The recent list is sorted by modification time, newest first. The agent can use `read_google_doc` to read up to 16 KiB of text by document ID.
 
 With Drive access, the first successful poll saves the current position in the account’s Drive change feed. Later polls publish a `google_doc` signal when Drive reports a new or updated version of an accessible Google Doc, including shared Docs. The signal contains the file ID, title, and link. Moves to trash are labeled when Drive includes the document metadata. Files removed from the account and other file types are skipped. Changes to the same Doc between polls can appear as one update. The saved position survives restarts. Triage uses the standing prompt and preferences to decide whether to notify you about a change.
 
-aloop stores the offline grant in a mode-0600 file beside the inbox database on its persistent volume. Access tokens refresh automatically. If Google expires or revokes the grant, use **Reconnect with Google**. External apps in Testing typically receive seven-day refresh tokens. [Google web authorization](https://developers.google.com/identity/protocols/oauth2/web-server) · [Google token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)
+### Google Calendar
+
+Select **Read Google Calendar for upcoming events and changes** to grant `calendar.events.readonly`. aloop reads the connected account’s primary calendar. It cannot create or edit events or respond to invitations.
+
+Starting with the first poll, aloop sends upcoming events to triage when they fall within the next 24 hours. Recurring meetings appear as individual occurrences. All-day events use the calendar’s time zone and include today. Try saving a preference such as “Check my upcoming meetings for conflicts and tell me if any overlap.”
+
+After the first poll, aloop also sends new events, edits, and cancellations to triage, even for events farther out. A meeting booked for next week can trigger a signal when it’s added and another when it enters the 24-hour window. If you book a one-time meeting for later today, the same event revision triggers just one signal. A change to an entire recurring series is labeled separately from its upcoming occurrences. Triage uses your standing prompt and preferences to decide whether to wake the worker.
+
+Ask “What’s on my calendar tomorrow?” or “Where is Friday’s project review?” Chat and the worker can use `list_google_calendar_events` with RFC3339 `start` and `end` times to find up to 25 overlapping events in start order, including recurring instances and all-day events. If the result is truncated, use a narrower range. `read_google_calendar_event` takes an event ID from a listing or signal and returns details including the meeting link and up to 16 KiB of description.
+
+Each `google_calendar` signal includes the event ID, title, timing, status, and link when available. The inbox saves a sync token and deduplicates signals across restarts. If a token expires, aloop checks for changes since the last saved poll. If Google has also expired that history, aloop saves a fresh sync token without replaying existing events. Changes during the gap may be missed. [Google Calendar synchronization](https://developers.google.com/workspace/calendar/api/guides/sync)
 
 ## Web dashboard
 

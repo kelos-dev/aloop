@@ -337,7 +337,7 @@ func TestGoogleAuthorizationFailures(t *testing.T) {
 		}
 	}
 	errorCode = "invalid_client"
-	err = g.Connect(t.Context(), inbox, "code", "verifier", false)
+	err = g.Connect(t.Context(), inbox, "code", "verifier", false, false)
 	if err == nil || !strings.Contains(err.Error(), "invalid_client") || strings.Contains(err.Error(), "private details") {
 		t.Fatalf("unexpected exchange error %v", err)
 	}

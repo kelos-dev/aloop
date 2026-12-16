@@ -13,17 +13,17 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// GoogleConnection enables the optional Gmail consent flow in the signal inbox.
+// GoogleConnection enables Google consent in the signal inbox.
 type GoogleConnection interface {
-	Status() (email string, drive bool)
+	Status() (email string, drive, calendar bool)
 	RedirectURL() string
-	ConsentURL(state, verifier string, drive bool) string
-	Connect(ctx context.Context, inbox *aloop.Inbox, code, verifier string, drive bool) error
+	ConsentURL(state, verifier string, drive, calendar bool) string
+	Connect(ctx context.Context, inbox *aloop.Inbox, code, verifier string, drive, calendar bool) error
 }
 
 type googleConsent struct {
 	state, verifier string
-	drive           bool
+	drive, calendar bool
 	expires         time.Time
 }
 
@@ -59,7 +59,11 @@ func registerGoogle(mux *http.ServeMux, google GoogleConnection, inbox *aloop.In
 			http.Error(w, "Open the dashboard at its configured address.", http.StatusForbidden)
 			return
 		}
-		flow := googleConsent{state: oauth2.GenerateVerifier(), verifier: oauth2.GenerateVerifier(), drive: r.PostFormValue("drive") == "on", expires: time.Now().Add(10 * time.Minute)}
+		flow := googleConsent{
+			state: oauth2.GenerateVerifier(), verifier: oauth2.GenerateVerifier(),
+			drive: r.PostFormValue("drive") == "on", calendar: r.PostFormValue("calendar") == "on",
+			expires: time.Now().Add(10 * time.Minute),
+		}
 		mu.Lock()
 		pending = flow
 		mu.Unlock()
@@ -67,7 +71,7 @@ func registerGoogle(mux *http.ServeMux, google GoogleConnection, inbox *aloop.In
 		c.Value = flow.state
 		c.MaxAge = 600
 		http.SetCookie(w, &c)
-		http.Redirect(w, r, google.ConsentURL(flow.state, flow.verifier, flow.drive), http.StatusSeeOther)
+		http.Redirect(w, r, google.ConsentURL(flow.state, flow.verifier, flow.drive, flow.calendar), http.StatusSeeOther)
 	}))
 	mux.HandleFunc("GET "+redirect.Path, private(func(w http.ResponseWriter, r *http.Request) {
 		state := r.URL.Query().Get("state")
@@ -92,7 +96,7 @@ func registerGoogle(mux *http.ServeMux, google GoogleConnection, inbox *aloop.In
 		result := "cancelled"
 		if code := r.URL.Query().Get("code"); code != "" && r.URL.Query().Get("error") == "" {
 			result = "connected"
-			if err := google.Connect(r.Context(), inbox, code, flow.verifier, flow.drive); err != nil {
+			if err := google.Connect(r.Context(), inbox, code, flow.verifier, flow.drive, flow.calendar); err != nil {
 				slog.Warn("Google account connection failed", "error", err)
 				result = "failed"
 			}

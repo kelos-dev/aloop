@@ -19,7 +19,10 @@ func TestDashboardViews(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer inbox.Close()
-	err = inbox.Append(aloop.Entry{ID: "mail:private", Source: "email", Ref: "private-reference", Summary: "Private <message>"})
+	err = inbox.Append(
+		aloop.Entry{ID: "mail:private", Source: "email", Ref: "private-reference", Summary: "Private <message>"},
+		aloop.Entry{ID: "calendar:private", Source: "google_calendar", Ref: "meeting", Summary: "Private meeting"},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,10 +47,12 @@ func TestDashboardViews(t *testing.T) {
 		want, absent             string
 	}{
 		{"/", "test", "", 200, "Agent overview", "Private"},
+		{"/", "test", "", 200, "Google Calendar", "Other signals"},
 		{"/inbox", "test", "", 401, "Sign in to aloop", "message"},
 		{"/notifications", "test", "wrong", 401, "Sign in to aloop", "digest&gt;"},
 		{"/inbox", "", "any", 403, "Private view", "message"},
 		{"/inbox", "test", "test", 200, "Private &lt;message&gt;", "private-reference"},
+		{"/inbox", "test", "test", 200, "Private meeting", "calendar:private"},
 		{"/inbox?state=deferred", "test", "test", 200, "No signals in this view", "message"},
 		{"/notifications", "test", "test", 200, "Private &lt;digest&gt;", "unpublished"},
 		{"/assets/dashboard.css", "", "", 200, "@font-face", "private-reference"},
