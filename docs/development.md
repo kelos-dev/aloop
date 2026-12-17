@@ -7,6 +7,7 @@ The [framework](../go.mod) uses Go 1.25 or later. The [personal agent sample](..
 | Area | Start here |
 | --- | --- |
 | Inbox, triage and worker loop | [Inbox storage](../inbox.go) and [agent execution](../agent.go) |
+| Persistent memory | [Learning and storage](../memory.go), [initial review](../initial_learning.go) and [context and recall](../user_context.go) |
 | Framework extensions | [Signal collection](../signal.go), [tool registration](../tool.go) and [extension tests](../extensions_test.go) |
 | Model adapters | [Decisions triage](../backend/decisions.go) and [worker providers](../backend/backend.go) |
 | Web console and chat | [HTTP handler](../console/dashboard.go) and [chat processing](../chat.go) |

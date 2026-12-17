@@ -22,14 +22,15 @@ var chatQueue = []byte("chat-queue")
 var ErrChatMessage = errors.New("invalid chat message or reply target")
 
 type ChatMessage struct {
-	Unread  bool      `json:"-"`
-	ID      string    `json:"id"`
-	Role    string    `json:"role"`
-	Text    string    `json:"text"`
-	Sent    time.Time `json:"sent"`
-	ReplyTo string    `json:"reply_to,omitempty"`
-	Sources []Entry   `json:"sources,omitempty"`
-	Pending bool      `json:"pending,omitempty"`
+	Unread        bool      `json:"-"`
+	ID            string    `json:"id"`
+	Role          string    `json:"role"`
+	Text          string    `json:"text"`
+	Sent          time.Time `json:"sent"`
+	ReplyTo       string    `json:"reply_to,omitempty"`
+	Sources       []Entry   `json:"sources,omitempty"`
+	Pending       bool      `json:"pending,omitempty"`
+	MemoryCommand bool      `json:"memory_command,omitempty"`
 }
 
 func chatMessage(tx *bolt.Tx, id string) (ChatMessage, error) {
@@ -344,10 +345,18 @@ func (i *Inbox) nextChat() (ChatMessage, error) {
 	return question, err
 }
 
-func (i *Inbox) answerChat(question ChatMessage, text string, sources []Entry, changes []preferenceChange) error {
+func (i *Inbox) answerChat(question ChatMessage, text string, sources []Entry, changes []preferenceChange, memoryScope string) error {
 	more := false
 	err := i.db.Update(func(tx *bolt.Tx) error {
 		now := time.Now().UTC()
+		if memoryScope != "" {
+			question.MemoryCommand = true
+			var err error
+			text, err = memoryCommand(tx, memoryScope, question.Text)
+			if err != nil {
+				return err
+			}
+		}
 		for _, change := range changes {
 			if err := applyPreferenceChange(tx.Bucket(preferences), change, question.ID, now); err != nil {
 				return err
@@ -364,7 +373,7 @@ func (i *Inbox) answerChat(question ChatMessage, text string, sources []Entry, c
 		}
 		next, _ := q.Cursor().First()
 		more = next != nil
-		return putChat(tx, ChatMessage{ID: "answer:" + question.ID, Role: "assistant", Text: text, Sent: now, ReplyTo: question.ID, Sources: sources})
+		return putChat(tx, ChatMessage{ID: "answer:" + question.ID, Role: "assistant", Text: text, Sent: now, ReplyTo: question.ID, Sources: sources, MemoryCommand: question.MemoryCommand})
 	})
 	if err == nil && more {
 		i.wakeAgent()
@@ -401,6 +410,11 @@ func (a *Agent) runChat(ctx context.Context) error {
 	if err != nil || q.ID == "" {
 		return err
 	}
+	if fields := strings.Fields(q.Text); a.memoryScope != nil && len(fields) > 0 && fields[0] == "/memory" {
+		if scope := a.memoryScope(); scope != "" {
+			return a.inbox.answerChat(q, "", nil, nil, scope)
+		}
+	}
 	active, err := a.inbox.ActivePreferences()
 	if err != nil {
 		return err
@@ -424,6 +438,8 @@ func (a *Agent) runChat(ctx context.Context) error {
 			history = append(history, answer)
 		}
 	}
+	// A memory listing can contain facts that have since been erased or belong to another grant.
+	history = slices.DeleteFunc(history, func(m ChatMessage) bool { return m.MemoryCommand })
 	var target *ChatMessage
 	candidates := history
 	if q.ReplyTo != "" {
@@ -431,7 +447,9 @@ func (a *Agent) runChat(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		target = &m
+		if !m.MemoryCommand {
+			target = &m
+		}
 		if len(m.Sources) > 0 {
 			candidates = []ChatMessage{m}
 		}
@@ -440,6 +458,19 @@ func (a *Agent) runChat(ctx context.Context) error {
 	for _, m := range candidates {
 		for _, e := range m.Sources {
 			sources[e.ID] = e
+		}
+	}
+	ctx, err = a.loadUserContext(ctx)
+	if err != nil {
+		return err
+	}
+	prompt := a.prompt + "\n" + chatProtocol
+	if b := turnBackground(ctx); b.scope != "" {
+		prompt += "\nThe user manages descriptive facts with /memory, /memory forget KEY, /memory off, /memory on and /memory clear (erase and disable). Direct them to these commands. Never save facts as preferences or claim a memory operation succeeded."
+		if !b.profile.Disabled {
+			prompt += " Memory is on. The host may learn durable facts after this answer."
+		} else {
+			prompt += " Memory is off."
 		}
 	}
 	results := []chatReadResult{}
@@ -451,14 +482,18 @@ func (a *Agent) runChat(ctx context.Context) error {
 			Answer  string             `json:"answer"`
 		}
 		input := map[string]any{"now": time.Now().In(a.location), "preferences": active, "conversation": history, "reply_target": target, "question": q.Text, "sources": sources, "tools": a.chatReads, "read_results": results}
-		if err := ask(ctx, a.worker, a.prompt+"\n"+chatProtocol, input, &step); err != nil {
+		if err := ask(ctx, a.worker, prompt, input, &step); err != nil {
 			return err
 		}
 		if strings.TrimSpace(step.Answer) != "" && step.Tool == "" && step.Entry == "" && step.Args == nil {
 			if len(used) == 0 && target != nil {
 				used = target.Sources
 			}
-			return a.inbox.answerChat(q, strings.TrimSpace(step.Answer), used, step.Changes)
+			if err := a.inbox.answerChat(q, strings.TrimSpace(step.Answer), used, step.Changes, ""); err != nil {
+				return err
+			}
+			a.learn(ctx, q.Text)
+			return nil
 		}
 		if step.Answer != "" || step.Tool == "" || step.Changes != nil {
 			return errors.New("expected a chat answer or tool call")
@@ -484,5 +519,5 @@ func (a *Agent) runChat(ctx context.Context) error {
 		}
 		results = append(results, read)
 	}
-	return a.inbox.answerChat(q, "I couldn’t finish this lookup. Try asking about a specific source in the notification.", q.Sources, nil)
+	return a.inbox.answerChat(q, "I couldn’t finish this lookup. Try asking about a specific source in the notification.", q.Sources, nil, "")
 }

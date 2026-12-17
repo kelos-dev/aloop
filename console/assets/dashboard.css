@@ -137,6 +137,7 @@ h1 { font-size: clamp(32px, 3vw, 46px); letter-spacing: -.055em; line-height: 1.
   nav { display: flex; border-bottom: 1px solid var(--line); overflow-x: auto; padding: 0 10px 8px; }
   nav a { padding: 7px 10px; gap: 7px; white-space: nowrap; font-size: 13px; }
   nav .icon { font-size: 15px; }
+  nav a[aria-current=page] { scroll-initial-target: nearest; }
   .schedule, .top > span:first-child { display: none; }
   .workspace { margin: 0; }
   .top { position: fixed; z-index: 3; right: 16px; top: 19px; min-height: 0; padding: 0; border: 0; }
@@ -166,6 +167,14 @@ h1 { font-size: clamp(32px, 3vw, 46px); letter-spacing: -.055em; line-height: 1.
 .google button { background: var(--violet); color: white; border: 0; border-radius: 8px; padding: 9px 14px; cursor: pointer; font: inherit; font-size: 14px; font-weight: 600; }
 .google [role="status"] { margin: 12px 0 0; }
 .icon.chat::before { content: "···"; font: bold 16px/1 sans-serif; display: inline-block; border: 1.5px solid; border-radius: 6px; padding: 0 2px; }
+.memory { padding-bottom: 0; }
+.memory header h2 { display: flex; align-items: center; gap: 9px; }
+.memory-status, .memory-meta, .memory-paused { color: var(--muted); font-size: 13px; }
+.memory-paused { margin-bottom: 15px; }
+.memory article, .memory .empty { border-top: 1px solid var(--line); }
+.memory article { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 13px; padding-block: 18px; overflow-wrap: anywhere; }
+.memory-meta { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 5px; font-size: 12px; }
+.memory-meta span { font-weight: 600; }
 .preferences { padding-block: 16px; }
 .preferences ul { margin: 0; padding-inline-start: 22px; }
 .preferences li { padding: 3px 0; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -221,3 +230,16 @@ h1 { font-size: clamp(32px, 3vw, 46px); letter-spacing: -.055em; line-height: 1.
 .unread-divider::before, .unread-divider::after { content: ""; flex: 1; border-top: 1px solid currentColor; }
 .jump-unread { margin: 0 0 12px; padding: 6px 12px; border: 1px solid var(--violet); border-radius: 8px; background: white; color: var(--violet); font: inherit; cursor: pointer; }
 .history-link[hidden] { display: none; }
+
+.learning { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 18px; position: relative; overflow: hidden; margin-bottom: 16px; padding-block: 14px; background: #f4f0fc; border-color: #e3d9f5; font-size: 14px; }
+.learning strong { font-weight: 650; }
+.learning p { font-size: 13px; margin-top: 2px; color: var(--muted); }
+.learning a { color: var(--violet); font-weight: 600; font-size: 13px; white-space: nowrap; }
+.learning a:hover { text-decoration: underline; }
+.learning[data-stage=complete] { background: #eff8f1; border-color: #d7ebdc; }
+.learning:is([data-stage=partial], [data-stage=failed]) { background: #fff6e9; border-color: #f0dfc7; }
+#learning[data-running] .learning::after { content: ""; position: absolute; bottom: 0; left: 0; height: 3px; width: 35%; background: var(--violet); animation: reviewing 2s ease-in-out infinite alternate; }
+@keyframes reviewing { to { left: 65%; } }
+@media (prefers-reduced-motion: reduce) {
+  #learning[data-running] .learning::after { animation: none; width: 100%; }
+}

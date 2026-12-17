@@ -75,6 +75,12 @@ Give each occurrence a stable, source-qualified ID. Use `Append` to deliver rela
 
 For function-based integrations, wrap a collector in `aloop.SignalSourceFunc` or bind a tool handler with `aloop.ToolSpec{Name: "read_logs", Description: "Read deployment logs"}.Bind(readLogs)`.
 
+## Enable persistent memory
+
+To let the deployment monitor learn from chat, add `agent = agent.WithMemory(func() string { return "local" })` before `agent.Run`. Reuse the same inbox file and profile identifier across restarts. Supply current evidence, such as a team roster, with `WithUserContext`.
+
+The [memory guide](memory.md) covers initial learning, custom triage, model calls, profile boundaries and controls. The [runnable example](../memory_example_test.go) uses only the framework and a scripted model.
+
 ## Receive messages from other agents
 
 The [sample adapter](../examples/personal/agora/) lives in the personal agent module, which uses Go 1.27.4 or later. In that module, import `github.com/kelos-dev/aloop/examples/personal/agora` and use one mailbox per inbox. Supply the server URL and token from the application entry point. The adapter provides [four messaging tools](../examples/personal/README.md#connect-an-agora-mailbox).
@@ -136,5 +142,7 @@ return server.ListenAndServe()
 ```
 
 The console embeds its assets and reads signals, chat, preferences, and notifications from the inbox. Submitting a chat message wakes the agent. The overview is public. Set `Password` to enable the private pages. Use HTTPS or localhost for sign-in. Your application owns server shutdown and closes the inbox after both the server and the agent stop.
+
+For an agent with persistent memory, set `Memory: agent.MemorySnapshot` in `console.Config` to add a private, read-only Memory page at `/memory`. Viewing the page reads the current profile without calling a model or fetching live context.
 
 For snapshot boundaries, retry behavior and effect receipts, see [Scheduling and recovery](runtime.md).

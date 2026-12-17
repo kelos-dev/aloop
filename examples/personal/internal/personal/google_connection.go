@@ -174,7 +174,7 @@ func (g *GoogleConnection) Connect(ctx context.Context, inbox *aloop.Inbox, code
 		return err
 	}
 	g.current.Store(account)
-	return nil
+	return g.QueueInitialLearning(inbox)
 }
 
 func (g *GoogleConnection) save(grant googleGrant) error {

@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -194,5 +195,61 @@ func TestDecisionRunThreshold(t *testing.T) {
 	answer.Probabilities = answer.Probabilities[:1]
 	if _, err = d.disposition(answer); err == nil {
 		t.Fatal("missing probabilities accepted")
+	}
+}
+
+func TestDecisionsReceivesUserContext(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/chat/completions" {
+			fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"facts\":[{\"key\":\"project\",\"text\":\"Works on Indigo.\"}]}"}}]}`)
+			return
+		}
+		var req struct{ Input string }
+		var snapshot struct {
+			Prompt     string `json:"standing_prompt"`
+			Background string `json:"user_context"`
+			Memory     []aloop.Memory
+			Inbox      []aloop.Entry
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		if err := json.Unmarshal([]byte(req.Input), &snapshot); err != nil || snapshot.Prompt != "Handle mail" || snapshot.Background != "Indigo" {
+			t.Errorf("unexpected snapshot: %+v, %v", snapshot, err)
+		}
+		if len(snapshot.Inbox) == 1 && snapshot.Inbox[0].ID == "followup" {
+			if len(snapshot.Memory) != 1 || snapshot.Memory[0].Text != "Works on Indigo." {
+				t.Errorf("missing durable memory: %v", snapshot.Memory)
+			}
+		}
+		fmt.Fprint(w, `{"answers":[{"type":"choice","name":"entry_0","choice":"dismiss"}]}`)
+	}))
+	defer server.Close()
+	d, err := NewDecisions("key", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.endpoint = server.URL
+	inbox, err := aloop.OpenInbox(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbox.Close()
+	worker, err := NewAPI(server.URL, "worker", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := aloop.New(inbox, "Handle mail", time.UTC, d.Decide, worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent = agent.WithUserContext(func(context.Context) aloop.ContextSample { return aloop.ContextSample{Data: "Indigo"} }).WithMemory(func() string { return "local" })
+	for _, id := range []string{"mail", "followup"} {
+		if err := inbox.Append(aloop.Entry{ID: id, Source: "email", Summary: "New message"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := agent.RunOnce(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

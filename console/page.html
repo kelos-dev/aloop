@@ -8,6 +8,7 @@
   <link rel="icon" href="/assets/mark.png">
   <link rel="stylesheet" href="/assets/dashboard.css">
   {{if and (eq .Path "/chat") (not .Locked)}}<script defer src="/assets/chat.js"></script>{{end}}
+  {{if and (ne .Path "/chat") .Memory.Initial .Memory.Initial.FinishedAt.IsZero}}<script defer src="/assets/learning.js"></script>{{end}}
   {{if .PushPublicKey}}<script defer src="/assets/browser-notifications.js"></script>{{end}}
 </head>
 <body>
@@ -19,6 +20,7 @@
     <a href="/inbox" {{if eq .Path "/inbox"}}aria-current="page"{{end}}><i aria-hidden="true" class="icon inbox"></i>Signal inbox</a>
     <a href="/chat" {{if eq .Path "/chat"}}aria-current="page"{{end}}><i aria-hidden="true" class="icon chat"></i>Chat</a>
     <a href="/notifications" {{if eq .Path "/notifications"}}aria-current="page"{{end}}><i aria-hidden="true" class="icon bell"></i>Notifications</a>
+    {{if .MemoryConfigured}}<a href="/memory" {{if eq .Path "/memory"}}aria-current="page"{{end}}><svg aria-hidden="true" class="icon" width="1em" height="1em" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M4 3.5A1.5 1.5 0 0 1 5.5 2h9A1.5 1.5 0 0 1 16 3.5V18l-6-4-6 4z"/></svg>Memory</a>{{end}}
     <a href="/preferences" {{if eq .Path "/preferences"}}aria-current="page"{{end}}><i aria-hidden="true" class="icon check"></i>Agent preferences</a>
   </nav>
   {{if .Daily}}<div class="schedule"><i aria-hidden="true" class="icon clock"></i><div><strong>Daily digest</strong><span>{{.Daily}} · {{.Zone}}</span></div></div>{{end}}
@@ -75,6 +77,7 @@
         </section>
       </div>
     {{else if eq .Path "/inbox"}}
+      {{template "learning" .}}
       {{if .GoogleConfigured}}
       <section class="panel google" aria-labelledby="google-title">
         <header><h2 id="google-title"><i aria-hidden="true" class="icon mail"></i> Google account</h2><span class="tag">{{if .GoogleEmail}}Connected{{else}}Not connected{{end}}</span></header>
@@ -96,12 +99,33 @@
       {{if .Signals}}<section class="panel feed" aria-label="Signals">{{range .Signals}}
         <article><div class="item-head"><span class="item-source"><i aria-hidden="true" class="icon {{if eq .Source "email"}}mail{{else if eq .Source "google_calendar"}}calendar{{else}}signal{{end}}"></i>{{.Source}}</span><span class="tag">{{if .Deferred}}Deferred{{else}}Pending{{end}}</span></div><div class="markdown">{{markdown .Summary}}</div>{{if and .Deferred (not .Until.IsZero)}}<small>Wake at {{(.Until.In $.Location).Format "02 Jan 2006, 15:04 MST"}}</small>{{end}}</article>
       {{end}}</section>{{else}}<section class="panel empty"><span class="empty-symbol"><i aria-hidden="true" class="icon inbox"></i></span><h2>No signals in this view</h2><p>Signals appear here while awaiting a decision.</p></section>{{end}}
+    {{else if eq .Path "/memory"}}
+      {{template "learning" .}}
+      <section id="memory-facts" class="panel memory" aria-labelledby="memory-title">
+        <header>
+          <h2 id="memory-title">Saved facts <span class="tag">{{len .Memory.Facts}}</span></h2>
+          <span class="memory-status">{{if .Memory.Enabled}}<i class="dot" aria-hidden="true"></i>Memory on{{else}}Memory off{{end}}</span>
+        </header>
+        {{if not .Memory.Enabled}}<p class="memory-paused">aloop won’t learn new facts or use saved facts while memory is off.</p>{{end}}
+        {{range .Memory.Facts}}
+          <article>
+            {{if eq .Source "chat"}}<span class="tile lavender"><i aria-hidden="true" class="icon chat"></i></span>{{else}}<span class="tile mint"><i aria-hidden="true" class="icon diagram"></i></span>{{end}}
+            <div>
+              <p>{{.Text}}</p>
+              <div class="memory-meta"><span>{{if eq .Source "chat"}}From chat{{else}}Inferred from connected sources{{end}}</span><time datetime="{{.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}">Updated {{(.UpdatedAt.In $.Location).Format "02 Jan 2006, 15:04 MST"}}</time></div>
+            </div>
+          </article>
+        {{else}}
+          <div class="empty"><h2>No saved facts yet</h2>{{if .Memory.Enabled}}<p>Facts aloop learns from your chats and connected sources will appear here.</p>{{end}}</div>
+        {{end}}
+      </section>
     {{else if eq .Path "/preferences"}}
       <section class="panel preferences" aria-label="Saved preferences">
         {{if .Preferences}}<ul>{{range .Preferences}}<li>{{.Text}}</li>{{end}}</ul>{{else}}<p>No saved preferences yet.</p>{{end}}
         <p>Ask aloop in <a href="/chat#compose">chat</a> to remember or forget a preference.</p>
       </section>
     {{else if eq .Path "/chat"}}
+      {{template "learning" .}}
       {{if .Older}}<a class="history-link" href="/chat?before={{.Older}}">Earlier messages</a>{{end}}
       <section id="conversation" class="conversation" role="log" aria-label="Conversation" aria-relevant="additions">
         {{range .Chat}}
@@ -139,3 +163,29 @@
 </div>
 </body>
 </html>
+
+{{define "learning"}}
+  <div id="learning" role="status"{{if and .Memory.Initial .Memory.Initial.FinishedAt.IsZero}} data-running{{end}}>
+    {{with .Memory.Initial}}
+      <section class="panel learning" data-stage="{{.Stage}}">
+        <div>
+          <strong>
+            {{if eq .Stage "queued"}}Getting ready to learn about you
+            {{else if eq .Stage "reading"}}Reviewing recent activity
+            {{else if eq .Stage "organizing"}}Organizing what I’ve learned about you
+            {{else if eq .Stage "failed"}}I couldn’t finish setting up memory
+            {{else if eq .Stage "partial"}}I could only review part of your activity
+            {{else}}Initial review complete{{end}}
+          </strong>
+          {{if or .FinishedAt.IsZero (eq $.Path "/memory")}}<p>{{range $i, $source := .Sources}}{{if $i}} · {{end}}{{$source}}{{end}}</p>{{end}}
+          {{if and (not .FinishedAt.IsZero) (ne .Stage "failed")}}
+            <p>{{if .Learned}}Saved {{.Learned}} {{if eq .Learned 1}}fact{{else}}facts{{end}}{{else}}No new facts to save{{end}} · {{(.FinishedAt.In $.Location).Format "02 Jan 2006, 15:04 MST"}}</p>
+          {{end}}
+          {{if .Unavailable}}<p>Couldn’t fully read {{range $i, $source := .Unavailable}}{{if $i}}, {{end}}{{$source}}{{end}}.</p>{{end}}
+          {{if and (eq $.Path "/memory") (or (eq .Stage "partial") (eq .Stage "failed"))}}<p>Reconnect in <a href="/inbox">Signal inbox</a> to retry.</p>{{end}}
+        </div>
+        {{if eq $.Path "/inbox"}}<a href="/chat">Open chat <i aria-hidden="true" class="icon right"></i></a>{{else if eq $.Path "/chat"}}<a href="/memory">View memory <i aria-hidden="true" class="icon right"></i></a>{{end}}
+      </section>
+    {{end}}
+  </div>
+{{end}}

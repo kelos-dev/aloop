@@ -18,6 +18,8 @@ One worker runs at a time. It can use tools across up to 32 model steps before m
 
 The bbolt inbox stores pending summaries and references, source cursors, received IDs and effect receipts. It also retains chat messages, the shared chat read position, notifications and saved preferences. When a notification or chat answer includes a source entry, its ID, reference and summary remain in the transcript after the entry is handled. Original records stay in their source systems. Content quoted in a notification or chat answer persists in the transcript.
 
+Agents using [persistent memory](memory.md) also store a bounded set of learned facts, the learning setting, initial review status and a context fingerprint for each profile. Learning is best effort. If the process stops after saving an answer or settling a batch, aloop does not replay the turn to recover missed facts.
+
 ## Retrying a tool call
 
 An effect is keyed by entry ID and tool name. Repeating the call with the same arguments returns its saved result. Conflicting arguments fail. Pass `Call.Key` to the destination as its idempotency key so it can recognize a retry if the process stops after the external write and before aloop saves the receipt.

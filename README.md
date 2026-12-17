@@ -1,6 +1,6 @@
 # aloop
 
-aloop is a Go framework for running one agent over a durable inbox. You supply a standing prompt, the sources the agent listens to, and the tools it can call.
+aloop is a Go framework for running one agent with a durable inbox and optional persistent memory. You supply a standing prompt, the sources the agent listens to, and the tools it can call.
 
 For example, an email can move a deadline just as a daily digest comes due. The agent can consider both signals together, read the email, and include the revised date in the digest.
 
@@ -21,6 +21,16 @@ The [personal agent](examples/personal/) is a runnable sample with its own Go mo
 ![The agent loop. A SignalSource publishes through a SignalSink. Triage applies the standing prompt to pending entries. When work is needed, a Model can call a Tool before entries are finished or deferred. The next signal or poll brings the loop back to the inbox.](docs/aloop.drawio.svg)
 
 If any entry needs work, the worker receives the **whole snapshot**, including entries that triage would otherwise dismiss or defer. If none needs work, aloop applies the triage decisions directly. An event that arrives while the worker is busy waits in the inbox for the next iteration.
+
+## Memory
+
+An agent can learn that the user works on Payments and recall that fact when a deployment alert arrives days later. The framework stores facts in the inbox database and supplies them to chat, triage and the worker. Your application chooses the profile and the sources of evidence.
+
+- **User context** supplies current evidence, such as a team roster or an on-call schedule.
+- **Memory** carries learned facts across turns and restarts. A user can review, correct or forget them.
+- **Preferences** are standing instructions the user gives the agent, such as “Alert me immediately about failed Payments deployments.”
+
+[Use memory in your agent](docs/memory.md) · [Run the example without credentials](memory_example_test.go)
 
 ## Usage
 

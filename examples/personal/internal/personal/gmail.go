@@ -104,12 +104,12 @@ func (g *Google) collectPages(ctx context.Context, inbox aloop.SignalSink, sourc
 			if received {
 				continue
 			}
-			entry, err := g.summary(ctx, msg.ID, entryID)
+			summary, err := g.summary(ctx, msg.ID)
 			if err != nil {
 				return nil, err
 			}
-			if entry != nil {
-				batch = append(batch, *entry)
+			if summary != "" {
+				batch = append(batch, aloop.Entry{ID: entryID, Source: "email", Ref: msg.ID, Summary: summary})
 			}
 		}
 		if page.NextPageToken == "" {
@@ -119,7 +119,7 @@ func (g *Google) collectPages(ctx context.Context, inbox aloop.SignalSink, sourc
 	}
 }
 
-func (g *Google) summary(ctx context.Context, id, entryID string) (*aloop.Entry, error) {
+func (g *Google) summary(ctx context.Context, id string) (string, error) {
 	var msg struct {
 		LabelIDs []string `json:"labelIds"`
 		Snippet  string
@@ -131,20 +131,20 @@ func (g *Google) summary(ctx context.Context, id, entryID string) (*aloop.Entry,
 		"format": {"metadata"}, "metadataHeaders": {"From", "Subject", "Date"}, "fields": {"labelIds,snippet,payload/headers"},
 	}, &msg)
 	if errors.Is(err, googleStatus(http.StatusNotFound)) {
-		return nil, nil
+		return "", nil
 	}
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if !slices.Contains(msg.LabelIDs, "INBOX") {
-		return nil, nil
+		return "", nil
 	}
 	header := make(http.Header)
 	for _, h := range msg.Payload.Headers {
 		header.Set(h.Name, h.Value)
 	}
 	summary := fmt.Sprintf("Date %s. From %s. Subject %s. %s", snippet(header.Get("Date"), 64), snippet(header.Get("From"), 100), snippet(header.Get("Subject"), 160), snippet(msg.Snippet, 200))
-	return &aloop.Entry{ID: entryID, Source: "email", Ref: id, Summary: summary}, nil
+	return summary, nil
 }
 
 func (g *Google) readGmail(ctx context.Context, c aloop.Call) (string, error) {

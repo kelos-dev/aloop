@@ -34,6 +34,8 @@ type view struct {
 	Signals                                       []aloop.PendingSignal
 	Messages                                      []aloop.Notification
 	Preferences                                   []aloop.Preference
+	MemoryConfigured                              bool
+	Memory                                        aloop.MemorySnapshot
 	Reply                                         *aloop.ChatMessage
 	Draft                                         *chatDraft
 	RequestID, PushPublicKey                      string
@@ -56,6 +58,8 @@ type Config struct {
 	DailyAt     string
 	Google      GoogleConnection
 	BrowserPush *BrowserPush
+	// Memory enables the private, read-only Memory page for the current profile.
+	Memory func() (aloop.MemorySnapshot, error)
 }
 
 // New returns an HTTP handler for the same open inbox used by the agent.
@@ -92,7 +96,8 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; worker-src 'self'; manifest-src 'self'; connect-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'")
 		now := time.Now().In(cfg.Location)
 		v := view{
-			Path: r.URL.Path, Draft: draft, Date: now.Format("Mon, 02 Jan 2006"), Time: now.Format("15:04:05 MST"),
+			MemoryConfigured: cfg.Memory != nil,
+			Path:             r.URL.Path, Draft: draft, Date: now.Format("Mon, 02 Jan 2006"), Time: now.Format("15:04:05 MST"),
 			Daily: cfg.DailyAt, Zone: cfg.Location.String(), Location: cfg.Location, PrivateEnabled: cfg.Password != "",
 		}
 		code := http.StatusOK
@@ -127,7 +132,7 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 				v.ReturnTo = target.String()
 			}
 		}
-		v.Title = map[string]string{"/": "Overview", "/inbox": "Signal inbox", "/notifications": "Notifications", "/chat": "Chat", "/preferences": "Agent preferences"}[v.Path]
+		v.Title = map[string]string{"/": "Overview", "/inbox": "Signal inbox", "/notifications": "Notifications", "/chat": "Chat", "/preferences": "Agent preferences", "/memory": "Memory"}[v.Path]
 		if v.Path == "/inbox" && !v.Locked && cfg.Google != nil {
 			v.GoogleConfigured = true
 			v.GoogleEmail, v.DriveConnected, v.CalendarConnected = cfg.Google.Status()
@@ -135,6 +140,20 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 		}
 		var err error
 		if !v.Locked {
+			if cfg.Memory != nil && (v.Path == "/memory" || v.Path == "/chat" || (v.Path == "/inbox" && r.URL.Query().Get("google") == "connected")) {
+				v.Memory, err = cfg.Memory()
+				if err != nil {
+					slog.Error("Could not load memory", "error", err)
+					http.Error(w, "Unable to load memory.", http.StatusInternalServerError)
+					return
+				}
+				if review := v.Memory.Initial; review != nil {
+					expired := !review.FinishedAt.IsZero() && now.Sub(review.FinishedAt) > 10*time.Minute
+					if !v.Memory.Enabled || (v.Path != "/memory" && expired) {
+						v.Memory.Initial = nil
+					}
+				}
+			}
 			if v.Path == "/chat" {
 				err = v.loadChat(inbox, r.URL.Query())
 				if errors.Is(err, aloop.ErrChatMessage) {
@@ -148,7 +167,7 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 					v.PushPublicKey = cfg.BrowserPush.options.VAPIDPublicKey
 				}
 				v.Messages, err = inbox.RecentNotifications(30)
-			} else {
+			} else if v.Path != "/memory" {
 				var status aloop.InboxStatus
 				status, err = inbox.Status()
 				if err == nil {
@@ -172,7 +191,11 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 	registerChat(mux, inbox, auth, func(w http.ResponseWriter, r *http.Request) {
 		render(w, r, &chatDraft{Request: r.PostForm.Get("request"), Message: r.PostForm.Get("message"), Reply: r.PostForm.Get("reply")})
 	})
-	for _, pattern := range []string{"GET /{$}", "GET /inbox", "GET /notifications", "GET /chat", "GET /preferences", "GET /login"} {
+	pages := []string{"GET /{$}", "GET /inbox", "GET /notifications", "GET /chat", "GET /preferences", "GET /login"}
+	if cfg.Memory != nil {
+		pages = append(pages, "GET /memory")
+	}
+	for _, pattern := range pages {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { render(w, r, nil) })
 	}
 	return mux, nil
