@@ -4,7 +4,7 @@
   "maildir": "/var/lib/aloop/Maildir",
   "inbox": "/var/lib/aloop/inbox.db",
   "notifications": "/var/lib/aloop/notifications",
-  "timezone": "Etc/UTC",
+  "timezone": "Asia/Seoul",
   "daily_at": "09:00",
   "google_redirect_url": "https://dev-aloop.kelos.dev/oauth/google/callback",
   "web_push_contact": "https://github.com/kelos-dev/aloop/issues",
