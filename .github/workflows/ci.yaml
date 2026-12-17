@@ -36,6 +36,9 @@ jobs:
         env:
           TEST_FLAGS: -race
           VERSION: ci
+      - name: Test chat keyboard shortcuts
+        if: matrix.target == 'test'
+        run: node --test console/chat.test.cjs
       - name: Test dev rollout and storage
         if: matrix.target == 'image'
         working-directory: examples/personal/deploy/dev

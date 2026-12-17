@@ -122,7 +122,10 @@
         <label for="chat-message">Message aloop</label>
         <textarea id="chat-message" name="message" rows="2" maxlength="4096" required placeholder="Ask a question…"></textarea>
         <small id="chat-sign-in" role="status" hidden>Sign in again when you send this message.</small>
-        <button type="submit">Send</button>
+        <div class="compose-actions">
+          <small id="chat-shortcuts" hidden>Enter to send · Shift+Enter for a new line</small>
+          <button type="submit">Send</button>
+        </div>
       </form>
     {{else}}
       {{if .PushPublicKey}}<section class="panel browser-notifications" data-public-key="{{.PushPublicKey}}" aria-labelledby="browser-heading">
