@@ -14,6 +14,7 @@ import (
 	_ "github.com/emersion/go-message/charset"
 	"github.com/emersion/go-message/mail"
 	"github.com/kelos-dev/aloop"
+	"golang.org/x/net/html"
 )
 
 type Maildir struct {
@@ -40,11 +41,18 @@ func snippet(s string, n int) string {
 }
 
 type mailMessage struct {
-	id, from, subject, body, date string
+	id, from, to, cc, subject, body, date string
+	nextOffset                            int
 }
 
 func (m mailMessage) text() string {
 	header := fmt.Sprintf("From: %s\nSubject: %s", m.from, m.subject)
+	if m.to != "" {
+		header += "\nTo: " + m.to
+	}
+	if m.cc != "" {
+		header += "\nCc: " + m.cc
+	}
 	if m.date != "" {
 		header += "\nDate: " + m.date
 	}
@@ -57,10 +65,12 @@ func readMail(path string) (mailMessage, error) {
 		return mailMessage{}, err
 	}
 	defer f.Close()
-	return parseMail(f)
+	return parseMail(f, 0)
 }
 
-func parseMail(r io.Reader) (mailMessage, error) {
+const mailBodyLimit = 16 * 1024
+
+func parseMail(r io.Reader, offset int) (mailMessage, error) {
 	var message mailMessage
 	m, err := mail.CreateReader(r)
 	if err != nil {
@@ -69,7 +79,9 @@ func parseMail(r io.Reader) (mailMessage, error) {
 	defer m.Close()
 	message.id, _ = m.Header.MessageID()
 	message.subject, _ = m.Header.Subject()
-	message.from = m.Header.Get("From")
+	message.from, _ = m.Header.Text("From")
+	message.to, _ = m.Header.Text("To")
+	message.cc, _ = m.Header.Text("Cc")
 	if date, err := m.Header.Date(); err == nil && !date.IsZero() {
 		message.date = date.Format(time.RFC3339)
 	}
@@ -89,16 +101,85 @@ func parseMail(r io.Reader) (mailMessage, error) {
 		if typ != "text/plain" && typ != "text/html" {
 			continue
 		}
-		data, err := io.ReadAll(io.LimitReader(part.Body, 16384))
+		limit := offset + mailBodyLimit + 1
+		var body string
+		if typ == "text/html" {
+			body, err = htmlMailText(part.Body, limit)
+		} else {
+			var data []byte
+			data, err = io.ReadAll(io.LimitReader(part.Body, int64(limit)))
+			body = string(data)
+		}
 		if err != nil {
 			return mailMessage{}, err
 		}
-		message.body = strings.ToValidUTF8(string(data), string(utf8.RuneError))
+		if strings.TrimSpace(body) == "" {
+			continue
+		}
+		message.body = body
 		if typ == "text/plain" {
 			break
 		}
 	}
+	body := message.body[min(offset, len(message.body)):]
+	if len(body) > mailBodyLimit {
+		end := mailBodyLimit
+		for end > 0 && !utf8.RuneStart(body[end]) {
+			end--
+		}
+		body = body[:end]
+		message.nextOffset = offset + end
+	}
+	message.body = strings.ToValidUTF8(body, string(utf8.RuneError))
 	return message, nil
+}
+
+// HTML mail often has more than a page of styles before the first visible text.
+func htmlMailText(r io.Reader, limit int) (string, error) {
+	z := html.NewTokenizer(r)
+	var text strings.Builder
+	var link string
+	var skipText bool
+	for text.Len() < limit {
+		switch z.Next() {
+		case html.ErrorToken:
+			if err := z.Err(); err != io.EOF {
+				return "", err
+			}
+			return text.String(), nil
+		case html.TextToken:
+			if !skipText {
+				text.Write(z.Text())
+			}
+		case html.StartTagToken, html.SelfClosingTagToken:
+			tag := z.Token()
+			switch tag.Data {
+			case "script", "style", "title":
+				skipText = true
+			case "br", "p", "div", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6":
+				text.WriteByte('\n')
+			case "td", "th":
+				text.WriteByte(' ')
+			case "a", "img":
+				for _, attr := range tag.Attr {
+					if tag.Data == "a" && attr.Key == "href" {
+						link = attr.Val
+					}
+					if tag.Data == "img" && attr.Key == "alt" {
+						text.WriteString(attr.Val)
+					}
+				}
+			}
+		case html.EndTagToken:
+			skipText = false
+			name, _ := z.TagName()
+			if string(name) == "a" && link != "" {
+				text.WriteString(" (" + link + ")")
+				link = ""
+			}
+		}
+	}
+	return text.String(), nil
 }
 
 // Collect reads stable Maildir filenames. The same key survives a new-to-cur move.
@@ -176,6 +257,9 @@ func (m *Maildir) Read(ctx context.Context, c aloop.Call) (string, error) {
 				}
 				if strings.HasPrefix(c.Entry.ID, "email:") && c.Entry.ID != "email:"+msg.id {
 					continue
+				}
+				if msg.nextOffset != 0 {
+					return msg.text() + "\n[Message truncated]", nil
 				}
 				return msg.text(), nil
 			}

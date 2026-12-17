@@ -124,7 +124,10 @@ func (m MailSources) read(ctx context.Context, c aloop.Call) (string, error) {
 	}
 	if strings.HasPrefix(c.Entry.ID, "gmail:") {
 		if account := m.Google.Current(); account != nil {
-			return account.readGmail(ctx, c)
+			if c.Entry.ID != "gmail:"+account.email+":"+c.Entry.Ref {
+				return "", aloop.ToolError("this message belongs to a different Gmail account")
+			}
+			return account.readGmail(ctx, c.Entry.Ref, 0)
 		}
 	} else if m.Maildir != nil {
 		return m.Maildir.Read(ctx, c)
@@ -149,6 +152,10 @@ func Tools(m MailSources, t *Tasks, n *Notifications) []aloop.Tool {
 	}
 	if m.Google != nil {
 		tools = append(tools,
+			aloop.ChatLookup(aloop.ToolSpec{Name: "list_recent_gmail", Description: "List the ten latest messages in the connected Gmail inbox. Use this for recent mail instead of relying on notifications or the partial recent_gmail sample."}.Bind(m.Google.listGmail)),
+			aloop.ChatLookup(aloop.ToolSpec{Name: "search_gmail", Description: "Search the connected mailbox using Gmail query syntax (from:, subject:, is:unread, in:sent, after:, etc.), including archived messages. Returns up to ten previews with IDs. Use read_gmail_message for contents.", Parameters: []string{"query"}}.Bind(m.Google.listGmail)),
+			aloop.ChatLookup(aloop.ToolSpec{Name: "search_gmail_page", Description: "Continue a Gmail listing or search with the returned query and nextPageToken.", Parameters: []string{"query", "page_token"}}.Bind(m.Google.listGmail)),
+			aloop.ChatLookup(aloop.ToolSpec{Name: "read_gmail_message", Description: "Read a Gmail body by its full gmail:account:message ID from a listing, search, recent_gmail or signal. Use offset '0' to start, then the returned byte offset if the body continues.", Parameters: []string{"id", "offset"}}.Bind(m.Google.readGmailMessage)),
 			aloop.ChatLookup(aloop.ToolSpec{Name: "list_recent_google_docs", Description: "List the ten most recently modified Google Docs with their titles, modification times and links"}.Bind(m.Google.listDocs)),
 			aloop.ChatLookup(aloop.ToolSpec{Name: "search_google_docs", Description: "Find accessible Google Docs by a title or text term and return up to ten matches with IDs and links", Parameters: []string{"query"}}.Bind(m.Google.listDocs)),
 			aloop.ChatLookup(aloop.ToolSpec{Name: "read_google_doc", Description: "Read the text of a Google Doc by its Drive file ID from a document link", Parameters: []string{"id"}}.Bind(m.readDoc)),

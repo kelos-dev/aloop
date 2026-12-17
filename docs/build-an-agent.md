@@ -105,7 +105,7 @@ At registration, wrap each source-bound tool you want chat to use in `aloop.Chat
 
 Custom model backends can request a chat read with the same `tool`, `entry`, and `args` fields used by the signal worker. Chat supplies a `tools` catalog and a `read_results` list containing the calls and their results or recoverable errors.
 
-An effect named `notify` records its `message` argument and the triggering entry in chat. Chat can use sources in the recent conversation. When a user replies to a chat message with attached sources, the worker can read only those entries. Chat validates required string arguments before calling the tool. Read implementations should use `Call.Entry.Ref` to locate the record and keep any arguments scoped to that record. The bundled personal agent opts in its `read_email` tool.
+An effect named `notify` records its `message` argument and the triggering entry in chat. Chat can use sources in the recent conversation. When a user replies to a chat message with attached sources, source-bound tools can read only those entries. Independent lookups remain available. Chat validates required string arguments before calling the tool. Source-bound reads should use `Call.Entry.Ref` to locate the record and keep any arguments scoped to that record. The bundled personal agent uses `ChatRead` for `read_email` and `ChatLookup` for [Gmail search and direct reads](../examples/personal/README.md#gmail).
 
 ## Publish a notification
 
