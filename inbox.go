@@ -1,4 +1,4 @@
-// Package aloop runs a single tool-using agent over a durable inbox of signal summaries.
+// Package aloop runs a tool-using agent with a durable inbox and optional persistent memory.
 package aloop
 
 import (
@@ -42,7 +42,7 @@ func OpenInbox(path string) (*Inbox, error) {
 		return nil, err
 	}
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, key := range [][]byte{entries, seen, receipts, cursors, preferences, chatLog, chatIDs, chatQueue, pushKeys, pushDevices, dashboardSessions} {
+		for _, key := range [][]byte{entries, seen, receipts, cursors, preferences, memories, chatLog, chatIDs, chatQueue, pushKeys, pushDevices, dashboardSessions} {
 			if _, err := tx.CreateBucketIfNotExists(key); err != nil {
 				return err
 			}

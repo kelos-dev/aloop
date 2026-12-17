@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kelos-dev/aloop"
 )
@@ -69,4 +70,115 @@ func testConsole(t *testing.T, inbox *aloop.Inbox, cfg Config) http.Handler {
 		t.Fatal(err)
 	}
 	return handler
+}
+
+func TestPrivateMemoryPage(t *testing.T) {
+	inbox, err := aloop.OpenInbox(filepath.Join(t.TempDir(), "inbox.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbox.Close()
+	loads := 0
+	data := aloop.MemorySnapshot{Enabled: true}
+	cfg := Config{Password: "test", Location: time.FixedZone("KST", 9*60*60)}
+	without := testConsole(t, inbox, cfg)
+	if w := sessionRequest(without, "GET", "/", nil, nil, ""); strings.Contains(w.Body.String(), `href="/memory"`) {
+		t.Fatal("unconfigured memory link")
+	}
+	cfg.Memory = func() (aloop.MemorySnapshot, error) {
+		loads++
+		return data, nil
+	}
+	handler := testConsole(t, inbox, cfg)
+	request := func(method, path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, nil)
+		r.SetBasicAuth("aloop", "test")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	if w := sessionRequest(handler, "GET", "/memory", nil, nil, ""); w.Code != 303 || w.Header().Get("Location") != "/login?next=%2Fmemory" {
+		t.Fatalf("expected sign-in for memory: %d %v", w.Code, w.Header())
+	}
+	if w := request("GET", "/"); !strings.Contains(w.Body.String(), `href="/memory"`) {
+		t.Fatal("missing Memory navigation link")
+	}
+	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE"} {
+		if w := request(method, "/memory"); w.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s /memory returned %d", method, w.Code)
+		}
+	}
+	if loads != 0 {
+		t.Fatal("loaded memory outside an authenticated read")
+	}
+	if w := request("GET", "/memory"); w.Code != 200 || !strings.Contains(w.Body.String(), "No saved facts yet") || !strings.Contains(w.Body.String(), "Memory on") {
+		t.Fatal("missing empty memory state")
+	}
+	updated := time.Date(2026, 12, 17, 16, 42, 0, 0, time.UTC)
+	data = aloop.MemorySnapshot{Facts: []aloop.Memory{
+		{Text: "Leads <Indigo>", Source: "chat", UpdatedAt: updated},
+		{Text: "Works with Maya", Source: "user_context", UpdatedAt: updated},
+	}}
+	w := request("GET", "/memory")
+	body := w.Body.String()
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || loads != 2 {
+		t.Fatalf("memory response %d, headers %v, loads %d", w.Code, w.Header(), loads)
+	}
+	for _, want := range []string{`href="/memory" aria-current="page"`, "Memory off", "Leads &lt;Indigo&gt;", "From chat", "Works with Maya", "Inferred from connected sources", "18 Dec 2026, 01:42 KST"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Contains(body, "<form") || strings.Contains(body, "<Indigo>") {
+		t.Fatal("unexpected controls or unescaped fact")
+	}
+}
+
+func TestInitialLearningProgress(t *testing.T) {
+	inbox, err := aloop.OpenInbox(filepath.Join(t.TempDir(), "inbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbox.Close()
+	progress := &aloop.InitialLearning{Stage: "reading", Sources: []string{"Gmail", "Google Docs"}}
+	handler := testConsole(t, inbox, Config{Password: "test", Memory: func() (aloop.MemorySnapshot, error) {
+		return aloop.MemorySnapshot{Enabled: true, Initial: progress, Facts: []aloop.Memory{{Text: "Private fact", Source: "chat"}}}, nil
+	}})
+	render := func(path string, authenticated bool) string {
+		r := httptest.NewRequest("GET", path, nil)
+		if authenticated {
+			r.SetBasicAuth("aloop", "test")
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w.Body.String()
+	}
+	for _, path := range []string{"/chat", "/memory", "/inbox?google=connected"} {
+		if body := render(path, false); strings.Contains(body, "Reviewing recent activity") || strings.Contains(body, "Private fact") {
+			t.Errorf("unauthenticated progress at %s", path)
+		}
+		body := render(path, true)
+		if !strings.Contains(body, "Reviewing recent activity") || !strings.Contains(body, "Gmail · Google Docs") || !strings.Contains(body, "data-running") {
+			t.Errorf("missing active progress at %s", path)
+		}
+		if path != "/memory" && strings.Contains(body, "Private fact") {
+			t.Errorf("exposed saved facts at %s", path)
+		}
+	}
+	progress.Stage = "partial"
+	progress.FinishedAt = time.Now()
+	progress.Learned = 1
+	progress.Unavailable = []string{"Google Docs"}
+	if body := render("/chat", true); !strings.Contains(body, "Saved 1 fact") || !strings.Contains(body, "Couldn’t fully read Google Docs") || strings.Contains(body, "data-running") {
+		t.Fatal("missing partial completion")
+	}
+	progress.FinishedAt = time.Now().Add(-time.Hour)
+	for _, path := range []string{"/chat", "/inbox?google=connected"} {
+		if strings.Contains(render(path, true), "Saved 1 fact") {
+			t.Errorf("expired result at %s", path)
+		}
+	}
+	if !strings.Contains(render("/memory", true), "Saved 1 fact") {
+		t.Fatal("missing saved result on Memory")
+	}
 }

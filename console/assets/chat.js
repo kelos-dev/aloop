@@ -99,6 +99,9 @@ async function refreshChat() {
     const page = new DOMParser().parseFromString(await response.text(), 'text/html');
     const next = page.querySelector('#conversation');
     if (next) {
+      const learning = document.querySelector('#learning');
+      const status = page.querySelector('#learning');
+      if (learning && status && learning.innerHTML !== status.innerHTML) learning.replaceWith(status);
       updateTranscript(next);
       const nextLink = page.querySelector('#later-messages');
       if (!nextLink.hidden) {

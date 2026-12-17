@@ -241,8 +241,13 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 	if err != nil {
 		return err
 	}
+	agent = agent.WithMemory(google.MemoryScope)
 	var sources []aloop.SignalSource
 	if google != nil {
+		agent = agent.WithUserContext(google.UserContext)
+		if err := google.QueueInitialLearning(inbox); err != nil {
+			return err
+		}
 		sources = append(sources, google)
 	}
 	if cfg.DailyAt != "" {
@@ -276,7 +281,7 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 				return err
 			}
 		}
-		web := console.Config{Location: zone, DailyAt: cfg.DailyAt, Password: password, BrowserPush: push}
+		web := console.Config{Location: zone, DailyAt: cfg.DailyAt, Password: password, BrowserPush: push, Memory: agent.MemorySnapshot}
 		if google != nil {
 			web.Google = google
 		}

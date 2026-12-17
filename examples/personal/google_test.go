@@ -10,8 +10,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kelos-dev/aloop"
+	"github.com/kelos-dev/aloop/backend"
 	"github.com/kelos-dev/aloop/console"
 	"github.com/kelos-dev/aloop/examples/personal/internal/personal"
 	"golang.org/x/oauth2"
@@ -66,7 +68,16 @@ func TestDashboardGoogleConsent(t *testing.T) {
 		return g
 	}
 	connection := open()
-	handler, err := console.New(inbox, console.Config{Password: "test", Google: connection})
+	worker, err := backend.NewAPI(origin, "fixture", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := aloop.New(inbox, "Assist", time.UTC, aloop.PromptTriage(worker), worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent = agent.WithMemory(connection.MemoryScope).WithUserContext(connection.UserContext)
+	handler, err := console.New(inbox, console.Config{Password: "test", Google: connection, Memory: agent.MemorySnapshot})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,6 +171,10 @@ func TestDashboardGoogleConsent(t *testing.T) {
 	if r.Header.Get("Location") != "/inbox?google=connected" || exchanges != 1 {
 		t.Fatal("grant was not accepted")
 	}
+	progress, err := agent.MemorySnapshot()
+	if err != nil || progress.Initial == nil || progress.Initial.Stage != "queued" || strings.Join(progress.Initial.Sources, ",") != "Gmail,Google Docs,Google Calendar" {
+		t.Fatalf("learning not queued after consent: %+v %v", progress, err)
+	}
 	if r = request("GET", pathAndQuery, "", "", true, c); r.StatusCode != 400 || exchanges != 1 {
 		t.Fatal("callback was replayed")
 	}
@@ -197,6 +212,10 @@ func TestDashboardGoogleConsent(t *testing.T) {
 	}
 	pathAndQuery, c = start(false, true)
 	request("GET", pathAndQuery, "", "", true, c)
+	progress, err = agent.MemorySnapshot()
+	if err != nil || progress.Initial == nil || strings.Join(progress.Initial.Sources, ",") != "Gmail,Google Calendar" {
+		t.Fatalf("unexpected sources after reconnect: %+v %v", progress, err)
+	}
 	if _, docs, events := open().Status(); docs || !events {
 		t.Fatal("Calendar access should be independent of Drive")
 	}

@@ -1,0 +1,171 @@
+package aloop
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestInitialLearningWakesIdleWorker(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	db, err := OpenInbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const scope = "me"
+	var agent *Agent
+	check := func(stage string) {
+		t.Helper()
+		snapshot, err := agent.MemorySnapshot()
+		if err != nil || snapshot.Initial == nil || snapshot.Initial.Stage != stage {
+			t.Errorf("expected %s, got %+v, %v", stage, snapshot.Initial, err)
+		}
+	}
+	worker := modelFunc(func(ctx context.Context, prompt string, input any) (json.RawMessage, error) {
+		check("organizing")
+		data := input.(map[string]any)
+		if prompt != memoryProtocol || data["user_context"] != "Indigo" || data["tools"] != nil {
+			t.Errorf("unexpected initial learning input %v", data)
+		}
+		return json.RawMessage(`{"facts":[{"key":"indigo","text":"Works on Indigo."}]}`), nil
+	})
+	agent, err = New(db, "Manage mail", time.UTC, PromptTriage(replies(t)), worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent = agent.WithMemory(func() string { return scope }).WithUserContext(func(context.Context) ContextSample {
+		check("reading")
+		return ContextSample{Data: "Indigo"}
+	})
+	if err := db.QueueInitialLearning(scope, []string{"Gmail"}); err != nil {
+		t.Fatal(err)
+	}
+	check("queued")
+	select {
+	case <-db.wake:
+	default:
+		t.Fatal("missing worker wakeup")
+	}
+	if err := agent.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	check("complete")
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = OpenInbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	agent, err = New(db, "Manage mail", time.UTC, PromptTriage(replies(t)), replies(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent = agent.WithMemory(func() string { return scope }).WithUserContext(func(context.Context) ContextSample {
+		t.Fatal("repeated a completed review")
+		return ContextSample{}
+	})
+	if err := db.QueueInitialLearning(scope, []string{"Gmail"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	check("complete")
+	snapshot, err := agent.MemorySnapshot()
+	if err != nil || len(snapshot.Facts) != 1 || snapshot.Initial.Learned != 1 || snapshot.Initial.FinishedAt.IsZero() {
+		t.Fatalf("incomplete saved result: %+v, %v", snapshot, err)
+	}
+	if status, err := db.Status(); err != nil || status.Received != 0 {
+		t.Fatalf("initial learning produced signals: %+v %v", status, err)
+	}
+}
+
+func TestInitialLearningOutcomes(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		sample   ContextSample
+		response string
+		stage    string
+		want     int
+	}{
+		{"empty", ContextSample{}, "", "complete", 0},
+		{"unavailable", ContextSample{Unavailable: []string{"Gmail", "Docs"}}, "", "failed", 0},
+		{"partial", ContextSample{Data: "evidence", Unavailable: []string{"Docs"}}, `{"facts":[{"key":"role","text":"Works in design."}]}`, "partial", 1},
+		{"no facts", ContextSample{Data: "evidence"}, `{"facts":[]}`, "complete", 0},
+		{"model failure", ContextSample{Data: "evidence"}, `{"tool":"notify"}`, "failed", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := OpenInbox(filepath.Join(t.TempDir(), "db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			worker := replies(t)
+			if tc.response != "" {
+				worker = replies(t, tc.response)
+			}
+			a, err := New(db, "Assist", time.UTC, PromptTriage(replies(t)), worker)
+			if err != nil {
+				t.Fatal(err)
+			}
+			loads := 0
+			a = a.WithMemory(func() string { return "me" }).WithUserContext(func(context.Context) ContextSample { loads++; return tc.sample })
+			if err := db.QueueInitialLearning("me", []string{"Gmail", "Docs"}); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if err := a.RunOnce(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s, err := a.MemorySnapshot()
+			if err != nil || s.Initial == nil || s.Initial.Stage != tc.stage || len(s.Facts) != tc.want || loads != 1 || len(s.Initial.Unavailable) != len(tc.sample.Unavailable) {
+				t.Fatalf("unexpected review: %+v loads=%d err=%v", s.Initial, loads, err)
+			}
+		})
+	}
+}
+
+func TestInitialLearningResumesOnlyForOriginalScope(t *testing.T) {
+	db, err := OpenInbox(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	scope := "first"
+	worker := modelFunc(func(context.Context, string, any) (json.RawMessage, error) {
+		scope = "second"
+		return json.RawMessage(`{"facts":[{"key":"project","text":"Discard this."}]}`), nil
+	})
+	a, err := New(db, "Assist", time.UTC, PromptTriage(replies(t)), worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a = a.WithMemory(func() string { return scope }).WithUserContext(func(context.Context) ContextSample {
+		return ContextSample{Data: "evidence"}
+	})
+	if err := db.QueueInitialLearning(scope, []string{"Gmail"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := a.MemorySnapshot(); err != nil || s.Initial != nil || len(s.Facts) != 0 {
+		t.Fatalf("review crossed profiles: %+v %v", s, err)
+	}
+	scope = "first"
+	if s, err := a.MemorySnapshot(); err != nil || len(s.Facts) != 0 || s.Initial == nil || !s.Initial.FinishedAt.IsZero() {
+		t.Fatalf("interrupted review: %+v %v", s, err)
+	}
+	a.worker = replies(t, `{"facts":[]}`)
+	if err := a.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := a.MemorySnapshot(); err != nil || s.Initial == nil || s.Initial.Stage != "complete" {
+		t.Fatalf("resumed review: %+v %v", s, err)
+	}
+}

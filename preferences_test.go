@@ -158,7 +158,7 @@ func TestActivePreferencesInCreationOrder(t *testing.T) {
 	for n := 1; n <= 12; n++ {
 		changes = append(changes, preferenceChange{Op: "add", Text: "Include project " + strconv.Itoa(n)})
 	}
-	if err := inbox.answerChat(q, "Saved.", nil, changes); err != nil {
+	if err := inbox.answerChat(q, "Saved.", nil, changes, ""); err != nil {
 		t.Fatal(err)
 	}
 	active, err := inbox.ActivePreferences()
