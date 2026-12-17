@@ -7,7 +7,7 @@
   <link rel="manifest" href="/assets/aloop.webmanifest">
   <link rel="icon" href="/assets/mark.png">
   <link rel="stylesheet" href="/assets/dashboard.css">
-  {{if and (eq .Path "/chat") (not .Locked)}}<script defer src="/assets/chat.js"></script>{{end}}
+  {{if and (eq .Path "/chat") (not .Locked)}}<script defer src="/assets/chat.js?v={{.ChatScriptVersion}}"></script>{{end}}
   {{if and (eq .Path "/memory") .Memory.Initial .Memory.Initial.FinishedAt.IsZero}}<script defer src="/assets/learning.js"></script>{{end}}
   {{if .PushPublicKey}}<script defer src="/assets/browser-notifications.js"></script>{{end}}
 </head>
