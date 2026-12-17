@@ -82,6 +82,7 @@ jobs:
         if: steps.revision.outputs.current == 'true'
         working-directory: examples/personal/deploy/dev
         env:
+          KELOS_NAMESPACE: ${{ vars.KELOS_NAMESPACE || 'default' }}
           ALOOP_NAMESPACE: ${{ vars.ALOOP_NAMESPACE || 'aloop' }}
           IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
           CODEX_AUTH_JSON: ${{ secrets.CODEX_AUTH_JSON }}

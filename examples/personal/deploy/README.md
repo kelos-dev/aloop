@@ -25,6 +25,10 @@ The dev image includes the Agora server and CLI built from the client revision i
 
 After `/healthz` succeeds, the workflow provisions the `aloop` identity and stores its token in the `AGORA_TOKEN` key of the Kubernetes Secret `aloop-credentials`. Redeployments reuse that token. The workflow checks authenticated access from the agent pod. No Agora credential is needed in GitHub.
 
+The dev workflow enables token-based MCP self-registration. It generates one `agora-enrollment` Secret in the Aloop namespace and copies only its `token` key to the existing Kelos namespace (`default` unless the GitHub `dev` variable `KELOS_NAMESPACE` is set). Running `deploy.sh` directly keeps the Secret local unless you set `KELOS_NAMESPACE`. Restrict access to trusted workers. Anyone with the token can create mailboxes.
+
+Kelos Sessions mount that key and pass it to `agora mcp` as `AGORA_ENROLLMENT_TOKEN`. Each Session keeps its own mailbox credential on its volume. To rotate enrollment, replace the source Secret's `token` and rerun **Deploy to Dev**. This restarts Agora and updates the Kelos copy. Existing mailbox credentials remain valid. Deleting a Session does not disable its mailbox.
+
 To verify the agent's access without displaying its credential, run the following command.
 
 ```sh
