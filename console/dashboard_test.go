@@ -141,7 +141,11 @@ func TestInitialLearningProgress(t *testing.T) {
 	}
 	defer inbox.Close()
 	progress := &aloop.InitialLearning{Stage: "reading", Sources: []string{"Gmail", "Google Docs"}}
-	handler := testConsole(t, inbox, Config{Password: "test", Memory: func() (aloop.MemorySnapshot, error) {
+	retries := 0
+	handler := testConsole(t, inbox, Config{Password: "test", RetryInitialLearning: func() error {
+		retries++
+		return nil
+	}, Memory: func() (aloop.MemorySnapshot, error) {
 		return aloop.MemorySnapshot{Enabled: true, Initial: progress, Facts: []aloop.Memory{{Text: "Private fact", Source: "chat"}}}, nil
 	}})
 	render := func(path string, authenticated bool) string {
@@ -158,12 +162,19 @@ func TestInitialLearningProgress(t *testing.T) {
 			t.Errorf("unauthenticated progress at %s", path)
 		}
 		body := render(path, true)
-		if !strings.Contains(body, "Reviewing recent activity") || !strings.Contains(body, "Gmail · Google Docs") || !strings.Contains(body, "data-running") {
-			t.Errorf("missing active progress at %s", path)
+		if path == "/chat" {
+			if !strings.Contains(body, "Reviewing recent activity") || !strings.Contains(body, "Gmail · Google Docs") || !strings.Contains(body, "data-running") {
+				t.Error("missing active review in Chat")
+			}
+		} else if strings.Contains(body, "Reviewing recent activity") || strings.Contains(body, "Gmail · Google Docs") {
+			t.Errorf("unexpected setup at %s", path)
 		}
 		if path != "/memory" && strings.Contains(body, "Private fact") {
 			t.Errorf("exposed saved facts at %s", path)
 		}
+	}
+	if !strings.Contains(render("/chat?facts", true), "Private fact") || strings.Contains(render("/chat?facts", false), "Private fact") {
+		t.Fatal("saved facts require an explicit private Chat request")
 	}
 	progress.Stage = "partial"
 	progress.FinishedAt = time.Now()
@@ -172,7 +183,20 @@ func TestInitialLearningProgress(t *testing.T) {
 	if body := render("/chat", true); !strings.Contains(body, "Saved 1 fact") || !strings.Contains(body, "Couldn’t fully read Google Docs") || strings.Contains(body, "data-running") {
 		t.Fatal("missing partial completion")
 	}
+	retry := func() int {
+		r := httptest.NewRequest("POST", "/chat/action?message=memory&action=retry", nil)
+		r.SetBasicAuth("aloop", "test")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w.Code
+	}
+	if !strings.Contains(render("/chat", true), "Try again") || retry() != http.StatusNoContent || retries != 1 {
+		t.Fatal("missing retry for a partial review")
+	}
 	progress.FinishedAt = time.Now().Add(-time.Hour)
+	if retry() != http.StatusConflict || retries != 1 || strings.Contains(render("/memory", true), "Try again") {
+		t.Fatal("retry must be limited to an active Chat offer")
+	}
 	for _, path := range []string{"/chat", "/inbox?google=connected"} {
 		if strings.Contains(render(path, true), "Saved 1 fact") {
 			t.Errorf("expired result at %s", path)

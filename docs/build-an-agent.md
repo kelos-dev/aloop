@@ -145,4 +145,31 @@ The console embeds its assets and reads signals, chat, preferences, and notifica
 
 For an agent with persistent memory, set `Memory: agent.MemorySnapshot` in `console.Config` to add a private, read-only Memory page at `/memory`. Viewing the page reads the current profile without calling a model or fetching live context.
 
+## Interactive chat messages
+
+An application can ask a user to choose sources or start a job directly in private Chat. Supply a function in `console.Config.InteractiveMessages` that returns the messages to show right now. For example, a deployment monitor could offer a report while one is available.
+
+```go
+func reportMessage(start func(context.Context, []string) error) aloop.InteractiveMessage {
+    return aloop.InteractiveMessage{
+        ID: "deployment-report", Text: "What should I include in the report?",
+        Choices: []aloop.ChatChoice{
+            {ID: "deploys", Label: "Deployments", Required: true},
+            {ID: "alerts", Label: "Alerts", Checked: true},
+        },
+        Actions: []aloop.ChatAction{
+            {ID: "prepare", Label: "Prepare report", Run: start},
+        },
+    }
+}
+```
+
+The console passes the HTTP request context to `start`. Use it to enqueue the report. Run the background job with an application context because the request context is canceled when the handler returns.
+
+While the report runs, return a message with the same ID, updated `Text`, `Running: true` and no actions. When it finishes, set `Running` to false and put the result in `Details`. Omit the message to remove it. Give each message a unique ID and use distinct IDs for choices and actions within it. The console reserves `memory` for initial learning.
+
+The console calls the function on authenticated reads and again on submission. Keep reads inexpensive and free of side effects. `InteractiveMessage.Respond` checks that the requested action and choices are still available, adds required choices, then calls `Run` with the selected IDs in display order. Applications must enforce their own permissions and handle repeated or concurrent requests. Keep state in your application if the message should survive a restart.
+
+Interactive messages stay out of the transcript, unread counts and model input. Use `PublishNotification` when a result also belongs in conversation history.
+
 For snapshot boundaries, retry behavior and effect receipts, see [Scheduling and recovery](runtime.md).

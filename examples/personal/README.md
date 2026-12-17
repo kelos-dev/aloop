@@ -89,7 +89,7 @@ The worker can send and reply once each per entry. Chat can read Agora sources l
 
 ## Connect Gmail, Google Docs, and Google Calendar
 
-Open the private **Signal inbox**. Gmail read access is required. Select Google Docs, Google Calendar, or both if you want aloop to read them and monitor changes. Choose **Connect with Google** and approve the permissions. The inbox shows the connected account and granted access when you return. To change access, adjust the checkboxes and choose **Reconnect with Google**. [Dev signal inbox](https://dev-aloop.kelos.dev/inbox)
+Open private **Chat** and choose **Connect Google**, or send `/connect`. The connection choices open automatically in an empty conversation. Gmail read access is required. Select Google Docs, Google Calendar, or both if you want aloop to read them and monitor changes. Choose **Connect with Google** and approve the permissions on Google. You’ll return to Chat. To change access, open **Manage connections**, adjust the checkboxes and choose **Reconnect with Google**. [Dev chat](https://dev-aloop.kelos.dev/chat)
 
 The operator configures a Google OAuth application once.
 
@@ -165,9 +165,9 @@ A notification keeps the entry that triggered it, including its source reference
 
 The personal agent enables memory by default. Tell aloop “I lead the Indigo project” and it can use that fact in later chats and inbox decisions, even after a restart. It can also infer ongoing projects, collaborators and recurring commitments from recent Google activity. Treat inferences as tentative. You can correct a fact by telling aloop about it in chat. To set a rule about what aloop should do, save a preference.
 
-When you connect Google, aloop starts an initial review of [recent activity](#user-context) from the services you granted. You can follow the review from **Signal inbox** after connecting or in **Chat**. aloop reads the sources, then uses a separate worker call to organize any new evidence. If no activity is available, the review finishes without a model call. The worker processes queued messages and signals after the review.
+When you connect Google, aloop starts an initial review of [recent activity](#user-context) from the services you granted. The same message in **Chat** shows which sources aloop is reviewing and when it starts organizing facts. aloop reads the sources, then uses a separate worker call to organize any new evidence. If no activity is available, the review finishes without a model call. The worker processes queued messages and signals after the review.
 
-**Chat** and the **Signal inbox** you return to after connecting show the result for ten minutes. The review leaves the chat transcript unchanged. **Memory** keeps the result, including how many facts were saved and which sources were unavailable.
+Chat shows the result for ten minutes. If a review fails or a source is unavailable, choose **Try again** in that message to retry with your existing permissions. **View memory** shows saved facts inline. The connection form, progress and inline facts stay out of chat history. **Memory** retains the review result, including how many facts were saved and which sources were unavailable.
 
 aloop resumes interrupted reviews on startup. Reconnecting or starting the agent (including with `-once`) retries a partial or failed review. Profiles with a completed review or memory turned off skip initial learning.
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/kelos-dev/aloop"
 )
@@ -13,7 +14,7 @@ type chatDraft struct {
 	Request, Message, Reply string
 }
 
-func registerChat(mux *http.ServeMux, inbox *aloop.Inbox, auth dashboardAuth, renderSignIn http.HandlerFunc) {
+func registerChat(mux *http.ServeMux, inbox *aloop.Inbox, auth dashboardAuth, cfg Config, renderSignIn http.HandlerFunc) {
 	post := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		status := auth.status(w, r)
@@ -36,6 +37,10 @@ func registerChat(mux *http.ServeMux, inbox *aloop.Inbox, auth dashboardAuth, re
 				return
 			}
 		}
+		if cfg.Google != nil && strings.TrimSpace(r.PostForm.Get("message")) == "/connect" {
+			http.Redirect(w, r, "/chat?connect=google", http.StatusSeeOther)
+			return
+		}
 		request := r.PostForm.Get("request")
 		err := inbox.SendChat(request, r.PostForm.Get("message"), r.PostForm.Get("reply"))
 		if errors.Is(err, aloop.ErrChatMessage) {
@@ -50,6 +55,7 @@ func registerChat(mux *http.ServeMux, inbox *aloop.Inbox, auth dashboardAuth, re
 	})
 	protection := http.NewCrossOriginProtection()
 	mux.Handle("POST /chat", protection.Handler(post))
+	mux.Handle("POST /chat/action", protection.Handler(cfg.chatAction(auth)))
 	mux.Handle("POST /chat/read", protection.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if status := auth.status(w, r); status != http.StatusOK {

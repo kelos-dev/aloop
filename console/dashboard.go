@@ -43,9 +43,11 @@ type view struct {
 	Locked, SignedIn, LoginFailed, Remember       bool
 	ReturnTo                                      string
 	PrivateEnabled                                bool
-	GoogleConfigured                              bool
-	DriveConnected, CalendarConnected             bool
-	GoogleEmail, GoogleMessage                    string
+	Interactions                                  []aloop.InteractiveMessage
+	Setup                                         aloop.InteractiveMessage
+	Google                                        *aloop.InteractiveMessage
+	GoogleMessage                                 string
+	OpenConnections, ShowFacts                    bool
 }
 
 // Config controls the console served at the root of an HTTP server.
@@ -60,6 +62,11 @@ type Config struct {
 	BrowserPush *BrowserPush
 	// Memory enables the private, read-only Memory page for the current profile.
 	Memory func() (aloop.MemorySnapshot, error)
+	// RetryInitialLearning queues a partial or failed review for the current profile.
+	RetryInitialLearning func() error
+	// InteractiveMessages returns current private Chat messages. IDs must be
+	// unique and stable. The console reserves "memory" for the initial review.
+	InteractiveMessages func() []aloop.InteractiveMessage
 }
 
 // New returns an HTTP handler for the same open inbox used by the agent.
@@ -133,29 +140,37 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 			}
 		}
 		v.Title = map[string]string{"/": "Overview", "/inbox": "Signal inbox", "/notifications": "Notifications", "/chat": "Chat", "/preferences": "Agent preferences", "/memory": "Memory"}[v.Path]
-		if v.Path == "/inbox" && !v.Locked && cfg.Google != nil {
-			v.GoogleConfigured = true
-			v.GoogleEmail, v.DriveConnected, v.CalendarConnected = cfg.Google.Status()
-			v.GoogleMessage = googleMessage(r.URL.Query().Get("google"))
-		}
 		var err error
 		if !v.Locked {
-			if cfg.Memory != nil && (v.Path == "/memory" || v.Path == "/chat" || (v.Path == "/inbox" && r.URL.Query().Get("google") == "connected")) {
+			if cfg.Memory != nil && (v.Path == "/memory" || v.Path == "/chat") {
 				v.Memory, err = cfg.Memory()
 				if err != nil {
 					slog.Error("Could not load memory", "error", err)
 					http.Error(w, "Unable to load memory.", http.StatusInternalServerError)
 					return
 				}
-				if review := v.Memory.Initial; review != nil {
-					expired := !review.FinishedAt.IsZero() && now.Sub(review.FinishedAt) > 10*time.Minute
-					if !v.Memory.Enabled || (v.Path != "/memory" && expired) {
-						v.Memory.Initial = nil
-					}
+				if !v.Memory.Enabled {
+					v.Memory.Initial = nil
+				}
+				if v.Path == "/memory" && v.Memory.Initial != nil && !v.Memory.Initial.FinishedAt.IsZero() {
+					v.Setup = reviewMessage(v.Memory.Initial, cfg.Location)
 				}
 			}
 			if v.Path == "/chat" {
-				err = v.loadChat(inbox, r.URL.Query())
+				query := r.URL.Query()
+				err = v.loadChat(inbox, query)
+				v.Setup = cfg.setupMessage(v.Memory, now)
+				v.ShowFacts = v.MemoryConfigured && query.Has("facts")
+				if cfg.Google != nil {
+					v.Google = googleMessage(cfg.Google)
+					v.GoogleMessage = googleResult(query.Get("google"))
+					welcome := v.Google.Text == "" && len(v.Chat) == 0
+					connected := query.Get("google") == "connected" && v.Setup.Text == ""
+					v.OpenConnections = welcome || connected || query.Has("connect") || v.GoogleMessage != ""
+				}
+				if cfg.InteractiveMessages != nil {
+					v.Interactions = cfg.InteractiveMessages()
+				}
 				if errors.Is(err, aloop.ErrChatMessage) {
 					http.NotFound(w, r)
 					return
@@ -188,7 +203,7 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 		w.WriteHeader(code)
 		_, _ = buf.WriteTo(w)
 	}
-	registerChat(mux, inbox, auth, func(w http.ResponseWriter, r *http.Request) {
+	registerChat(mux, inbox, auth, cfg, func(w http.ResponseWriter, r *http.Request) {
 		render(w, r, &chatDraft{Request: r.PostForm.Get("request"), Message: r.PostForm.Get("message"), Reply: r.PostForm.Get("reply")})
 	})
 	pages := []string{"GET /{$}", "GET /inbox", "GET /notifications", "GET /chat", "GET /preferences", "GET /login"}

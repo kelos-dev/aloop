@@ -50,7 +50,7 @@ Each profile retains up to 24 facts, each at most 200 characters long. The model
 
 ## Inspect and control memory
 
-Call `agent.MemorySnapshot()` to read saved facts, including their keys, sources and update times, newest first. The snapshot includes the enabled setting and any initial review report. It does not fetch live data or call a model. Set `Memory: agent.MemorySnapshot` in `console.Config` to enable the private Memory page.
+Call `agent.MemorySnapshot()` to read saved facts, including their keys, sources and update times, newest first. The snapshot includes the enabled setting and any initial review report. It does not fetch live data or call a model. Set `Memory: agent.MemorySnapshot` in `console.Config` to enable the private Memory page and show initial learning in Chat. Supply `RetryInitialLearning` to let users retry a partial or failed review in Chat with the current profile and permissions.
 
 The framework handles these commands locally through the regular chat queue, including when you call `inbox.SendChat` from your own application.
 
