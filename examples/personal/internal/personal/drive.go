@@ -27,7 +27,7 @@ func (g *Google) driveJSON(ctx context.Context, path string, query url.Values, o
 func (g *GoogleConnection) listDocs(ctx context.Context, c aloop.Call) (string, error) {
 	account := g.Current()
 	if account == nil || !account.drive {
-		return "", aloop.ToolError("Reconnect Google in the signal inbox with Google Docs access enabled.")
+		return "", aloop.ToolError("Reconnect Google in Chat with Google Docs access enabled.")
 	}
 	const limit = 10
 	query := url.Values{

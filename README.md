@@ -32,6 +32,10 @@ An agent can learn that the user works on Payments and recall that fact when a d
 
 [Use memory in your agent](docs/memory.md) · [Run the example without credentials](memory_example_test.go)
 
+## Interactive chat messages
+
+[Offer choices, actions and live updates in Chat](docs/build-an-agent.md#interactive-chat-messages). The personal agent uses Chat to connect Google, show learning progress and review saved facts. Your application controls which actions are available.
+
 ## Usage
 
 ### Build an agent in Go

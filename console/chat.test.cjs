@@ -11,14 +11,16 @@ function loadChat({desktop}) {
   const window = new EventTarget();
   window.matchMedia = () => ({matches: desktop});
   const document = new EventTarget();
+  const interactions = Object.assign(new EventTarget(), {children: [], querySelector: () => null});
+  interactions.append = node => interactions.children.push(node);
   document.querySelector = selector => {
+    if (selector === '#interactions') return interactions;
     if (selector === '#chat-message') return composer;
     if (selector === '#chat-shortcuts') return hint;
     return Object.assign(new EventTarget(), {querySelector: () => null});
   };
-  runInNewContext(readFileSync(__dirname + '/assets/chat.js', 'utf8'), {
-    document, window, location: {search: ''}, URLSearchParams, requestAnimationFrame() {}
-  });
+  const context = {document, window, location: {search: ''}, URLSearchParams, requestAnimationFrame() {}};
+  runInNewContext(readFileSync(__dirname + '/assets/chat.js', 'utf8'), context);
 
   function press(options = {}) {
     const event = new Event('keydown', {cancelable: true});
@@ -27,7 +29,7 @@ function loadChat({desktop}) {
     return event.defaultPrevented;
   }
 
-  return {composer, hint, press};
+  return {composer, hint, press, interactions, updateInteractions: context.updateInteractions};
 }
 
 test('touch keyboards keep Return for new lines', () => {
@@ -57,4 +59,24 @@ test('chat composer keyboard shortcuts', () => {
   composer.value = '  \n';
   assert.equal(press(), true);
   assert.equal(composer.form.submissions, 1);
+});
+
+test('live messages retain selections on polls and replace withdrawn actions', () => {
+  const {interactions, updateInteractions} = loadChat({desktop: true});
+  const message = text => ({
+    dataset: {interaction: 'digest'}, text,
+    querySelector: () => null,
+    isEqualNode(other) { return other.text === this.text; },
+    replaceWith(other) { interactions.children.splice(interactions.children.indexOf(this), 1, other); },
+    remove() { interactions.children.splice(interactions.children.indexOf(this), 1); }
+  });
+  const poll = (...children) => updateInteractions({children, parentElement: {querySelector: () => null}});
+  const form = message('Choose services');
+  poll(form);
+  poll(message('Choose services'));
+  assert.equal(interactions.children[0], form);
+  poll(message('Working'));
+  assert.deepEqual(interactions.children.map(node => node.text), ['Working']);
+  poll();
+  assert.equal(interactions.children.length, 0);
 });

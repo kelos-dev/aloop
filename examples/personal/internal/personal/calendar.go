@@ -69,7 +69,7 @@ func calendarRange(start, end time.Time) url.Values {
 func (g *GoogleConnection) listCalendarEvents(ctx context.Context, c aloop.Call) (string, error) {
 	account := g.Current()
 	if account == nil || !account.calendar {
-		return "", aloop.ToolError("Reconnect Google in the signal inbox with Google Calendar access enabled.")
+		return "", aloop.ToolError("Reconnect Google in Chat with Google Calendar access enabled.")
 	}
 	start, startErr := time.Parse(time.RFC3339, c.Args["start"])
 	end, endErr := time.Parse(time.RFC3339, c.Args["end"])
@@ -102,7 +102,7 @@ func (g *GoogleConnection) listCalendarEvents(ctx context.Context, c aloop.Call)
 func (g *GoogleConnection) readCalendarEvent(ctx context.Context, c aloop.Call) (string, error) {
 	account := g.Current()
 	if account == nil || !account.calendar {
-		return "", aloop.ToolError("Reconnect Google in the signal inbox with Google Calendar access enabled.")
+		return "", aloop.ToolError("Reconnect Google in Chat with Google Calendar access enabled.")
 	}
 	id := c.Args["id"]
 	if !googleResourceID.MatchString(id) {

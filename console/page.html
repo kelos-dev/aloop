@@ -8,7 +8,7 @@
   <link rel="icon" href="/assets/mark.png">
   <link rel="stylesheet" href="/assets/dashboard.css">
   {{if and (eq .Path "/chat") (not .Locked)}}<script defer src="/assets/chat.js"></script>{{end}}
-  {{if and (ne .Path "/chat") .Memory.Initial .Memory.Initial.FinishedAt.IsZero}}<script defer src="/assets/learning.js"></script>{{end}}
+  {{if and (eq .Path "/memory") .Memory.Initial .Memory.Initial.FinishedAt.IsZero}}<script defer src="/assets/learning.js"></script>{{end}}
   {{if .PushPublicKey}}<script defer src="/assets/browser-notifications.js"></script>{{end}}
 </head>
 <body>
@@ -77,20 +77,6 @@
         </section>
       </div>
     {{else if eq .Path "/inbox"}}
-      {{template "learning" .}}
-      {{if .GoogleConfigured}}
-      <section class="panel google" aria-labelledby="google-title">
-        <header><h2 id="google-title"><i aria-hidden="true" class="icon mail"></i> Google account</h2><span class="tag">{{if .GoogleEmail}}Connected{{else}}Not connected{{end}}</span></header>
-        <p>{{if .GoogleEmail}}{{.GoogleEmail}} · Gmail{{if .DriveConnected}} · Google Docs{{end}}{{if .CalendarConnected}} · Google Calendar{{end}}{{else}}Connect Gmail so aloop can review incoming mail.{{end}}</p>
-        <form method="post" action="/oauth/google/connect">
-          <div>
-            <label><input type="checkbox" name="drive" {{if .DriveConnected}}checked{{end}}> Read Google Docs and monitor changes</label>
-            <label><input type="checkbox" name="calendar" {{if .CalendarConnected}}checked{{end}}> Read Google Calendar for upcoming events and changes</label>
-          </div>
-          <button type="submit">{{if .GoogleEmail}}Reconnect with Google{{else}}Connect with Google{{end}}</button>
-        </form>
-        {{if .GoogleMessage}}<p role="status">{{.GoogleMessage}}</p>{{end}}
-      </section>{{end}}
       <div class="filters" aria-label="Filter signals">
         <a href="/inbox" {{if eq .Filter ""}}aria-current="true"{{end}}>All <b>{{.Pending}}</b></a>
         <a href="/inbox?state=pending" {{if eq .Filter "pending"}}aria-current="true"{{end}}>Pending</a>
@@ -100,13 +86,13 @@
         <article><div class="item-head"><span class="item-source"><i aria-hidden="true" class="icon {{if eq .Source "email"}}mail{{else if eq .Source "google_calendar"}}calendar{{else}}signal{{end}}"></i>{{.Source}}</span><span class="tag">{{if .Deferred}}Deferred{{else}}Pending{{end}}</span></div><div class="markdown">{{markdown .Summary}}</div>{{if and .Deferred (not .Until.IsZero)}}<small>Wake at {{(.Until.In $.Location).Format "02 Jan 2006, 15:04 MST"}}</small>{{end}}</article>
       {{end}}</section>{{else}}<section class="panel empty"><span class="empty-symbol"><i aria-hidden="true" class="icon inbox"></i></span><h2>No signals in this view</h2><p>Signals appear here while awaiting a decision.</p></section>{{end}}
     {{else if eq .Path "/memory"}}
-      {{template "learning" .}}
-      <section id="memory-facts" class="panel memory" aria-labelledby="memory-title">
+      <section id="memory-facts"{{if and .Memory.Initial .Memory.Initial.FinishedAt.IsZero}} data-running{{end}} class="panel memory" aria-labelledby="memory-title">
         <header>
           <h2 id="memory-title">Saved facts <span class="tag">{{len .Memory.Facts}}</span></h2>
           <span class="memory-status">{{if .Memory.Enabled}}<i class="dot" aria-hidden="true"></i>Memory on{{else}}Memory off{{end}}</span>
         </header>
         {{if not .Memory.Enabled}}<p class="memory-paused">aloop won’t learn new facts or use saved facts while memory is off.</p>{{end}}
+        {{if .Setup.Text}}<p class="memory-report">{{.Setup.Text}}{{range .Setup.Details}} · {{.}}{{end}}</p>{{end}}
         {{range .Memory.Facts}}
           <article>
             {{if eq .Source "chat"}}<span class="tile lavender"><i aria-hidden="true" class="icon chat"></i></span>{{else}}<span class="tile mint"><i aria-hidden="true" class="icon diagram"></i></span>{{end}}
@@ -125,7 +111,6 @@
         <p>Ask aloop in <a href="/chat#compose">chat</a> to remember or forget a preference.</p>
       </section>
     {{else if eq .Path "/chat"}}
-      {{template "learning" .}}
       {{if .Older}}<a class="history-link" href="/chat?before={{.Older}}">Earlier messages</a>{{end}}
       <section id="conversation" class="conversation" role="log" aria-label="Conversation" aria-relevant="additions">
         {{range .Chat}}
@@ -136,8 +121,45 @@
           <div class="markdown">{{markdown .Text}}</div>
           {{if .Pending}}<small>Waiting for aloop…</small>{{end}}{{if ne .Role "notification"}}<a href="/chat?reply={{.ID}}#compose"{{if .Pending}} hidden{{end}}>Reply</a>{{end}}
         </article>
-        {{else}}<div class="panel empty"><h2>Start a conversation</h2><p>Ask aloop a question.</p></div>{{end}}
+        {{end}}
+        {{if not (or .Chat .Google .Setup.Text .ShowFacts .Interactions)}}<div class="panel empty"><h2>Start a conversation</h2><p>Ask aloop a question.</p></div>{{end}}
+        <div id="interactions">
+          {{range .Interactions}}
+            <section class="bubble assistant interactive" data-interaction="app-{{.ID}}">
+              {{template "message" .}}
+            </section>
+          {{end}}
+          {{if or .Google .MemoryConfigured}}
+            <section class="bubble assistant interactive setup{{if or .GoogleMessage .Setup.Text .ShowFacts}} active{{end}}" data-interaction="setup">
+              {{if .GoogleMessage}}<p class="notice" role="status">{{.GoogleMessage}}</p>{{end}}
+              {{if and .Setup.Text .Google .Google.Text}}<p class="account"><i class="dot"></i>{{.Google.Text}}</p>{{end}}
+              {{if .Setup.Text}}{{template "message" .Setup}}{{end}}
+              {{if .Google}}
+                <details id="connections"{{if .OpenConnections}} open{{end}}>
+                  <summary>{{if .Google.Text}}Manage connections{{else}}Connect Google{{end}}</summary>
+                  <form method="post" action="/oauth/google/connect">
+                    {{if .Google.Text}}{{if not .Setup.Text}}<p class="account"><i class="dot"></i>{{.Google.Text}}</p>{{end}}{{else}}<p>I can review incoming mail and keep track of your work. What would you like me to read?</p>{{end}}
+                    {{template "choices" .Google.Choices}}
+                    <p class="explain">I’ll monitor the selected services for changes.{{if .MemoryConfigured}} If memory is on, I’ll save useful facts from recent activity.{{end}}</p>
+                    <button type="submit">{{if .Google.Text}}Reconnect with Google{{else}}Connect with Google{{end}}</button>
+                  </form>
+                </details>
+              {{end}}
+              {{if .ShowFacts}}
+                <div class="facts">
+                  <strong>Saved facts</strong>
+                  {{range .Memory.Facts}}<p>{{.Text}}</p>{{else}}<p>No saved facts yet</p>{{end}}
+                </div>
+                <a class="memory-link" href="/chat">Hide memory</a>
+                <a href="/memory">Open Memory page</a>
+              {{else if and .MemoryConfigured (not .Setup.Running)}}
+                <a class="memory-link" href="/chat?facts">View memory</a>
+              {{end}}
+            </section>
+          {{end}}
+        </div>
       </section>
+      <p id="action-error" role="alert" hidden></p>
       <button type="button" class="jump-unread" hidden>Jump to new messages ↓</button>
       <a id="later-messages" class="history-link" {{if .Later}}href="/chat?after={{.Later}}"{{else}}hidden{{end}}>Later messages</a>
       <form method="post" action="/chat" class="panel compose" id="compose">
@@ -164,28 +186,21 @@
 </body>
 </html>
 
-{{define "learning"}}
-  <div id="learning" role="status"{{if and .Memory.Initial .Memory.Initial.FinishedAt.IsZero}} data-running{{end}}>
-    {{with .Memory.Initial}}
-      <section class="panel learning" data-stage="{{.Stage}}">
-        <div>
-          <strong>
-            {{if eq .Stage "queued"}}Getting ready to learn about you
-            {{else if eq .Stage "reading"}}Reviewing recent activity
-            {{else if eq .Stage "organizing"}}Organizing what I’ve learned about you
-            {{else if eq .Stage "failed"}}I couldn’t finish setting up memory
-            {{else if eq .Stage "partial"}}I could only review part of your activity
-            {{else}}Initial review complete{{end}}
-          </strong>
-          {{if or .FinishedAt.IsZero (eq $.Path "/memory")}}<p>{{range $i, $source := .Sources}}{{if $i}} · {{end}}{{$source}}{{end}}</p>{{end}}
-          {{if and (not .FinishedAt.IsZero) (ne .Stage "failed")}}
-            <p>{{if .Learned}}Saved {{.Learned}} {{if eq .Learned 1}}fact{{else}}facts{{end}}{{else}}No new facts to save{{end}} · {{(.FinishedAt.In $.Location).Format "02 Jan 2006, 15:04 MST"}}</p>
-          {{end}}
-          {{if .Unavailable}}<p>Couldn’t fully read {{range $i, $source := .Unavailable}}{{if $i}}, {{end}}{{$source}}{{end}}.</p>{{end}}
-          {{if and (eq $.Path "/memory") (or (eq .Stage "partial") (eq .Stage "failed"))}}<p>Reconnect in <a href="/inbox">Signal inbox</a> to retry.</p>{{end}}
-        </div>
-        {{if eq $.Path "/inbox"}}<a href="/chat">Open chat <i aria-hidden="true" class="icon right"></i></a>{{else if eq $.Path "/chat"}}<a href="/memory">View memory <i aria-hidden="true" class="icon right"></i></a>{{end}}
-      </section>
-    {{end}}
+{{define "message"}}
+  <div role="status"{{if .Running}} data-running{{end}}>
+    <strong>{{.Text}}</strong>
+    {{range .Details}}<p class="explain">{{.}}</p>{{end}}
   </div>
+  {{if .Actions}}
+    <form method="post" action="/chat/action">
+      {{template "choices" .Choices}}
+      {{range .Actions}}<button type="submit" formaction="/chat/action?message={{$.ID}}&amp;action={{.ID}}">{{.Label}}</button>{{end}}
+    </form>
+  {{end}}
+{{end}}
+
+{{define "choices"}}
+  {{range .}}
+    <label><input type="checkbox" name="{{.ID}}"{{if or .Required .Checked}} checked{{end}}{{if .Required}} disabled{{end}}> {{.Label}}<small>{{if .Required}}Required{{else}}Optional{{end}}</small></label>
+  {{end}}
 {{end}}

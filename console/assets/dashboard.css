@@ -157,17 +157,9 @@ h1 { font-size: clamp(32px, 3vw, 46px); letter-spacing: -.055em; line-height: 1.
   .breakdowns { grid-template-columns: 1fr; gap: 12px; }
   .panel { padding-inline: 15px; }
 }
-.google { margin-bottom: 20px; padding-bottom: 18px; }
-.google h2 .icon { margin-right: 6px; color: var(--violet); }
-.google p { color: var(--muted); margin: 0 0 14px; }
-.google form { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-.google form div { display: grid; gap: 8px; }
-.google label { display: flex; align-items: center; gap: 6px; font-size: 14px; }
-.google input { accent-color: var(--violet); }
-.google button { background: var(--violet); color: white; border: 0; border-radius: 8px; padding: 9px 14px; cursor: pointer; font: inherit; font-size: 14px; font-weight: 600; }
-.google [role="status"] { margin: 12px 0 0; }
 .icon.chat::before { content: "···"; font: bold 16px/1 sans-serif; display: inline-block; border: 1.5px solid; border-radius: 6px; padding: 0 2px; }
 .memory { padding-bottom: 0; }
+.memory-report { color: var(--muted); font-size: 13px; padding-bottom: 12px; }
 .memory header h2 { display: flex; align-items: center; gap: 9px; }
 .memory-status, .memory-meta, .memory-paused { color: var(--muted); font-size: 13px; }
 .memory-paused { margin-bottom: 15px; }
@@ -231,15 +223,28 @@ h1 { font-size: clamp(32px, 3vw, 46px); letter-spacing: -.055em; line-height: 1.
 .jump-unread { margin: 0 0 12px; padding: 6px 12px; border: 1px solid var(--violet); border-radius: 8px; background: white; color: var(--violet); font: inherit; cursor: pointer; }
 .history-link[hidden] { display: none; }
 
-.learning { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 18px; position: relative; overflow: hidden; margin-bottom: 16px; padding-block: 14px; background: #f4f0fc; border-color: #e3d9f5; font-size: 14px; }
-.learning strong { font-weight: 650; }
-.learning p { font-size: 13px; margin-top: 2px; color: var(--muted); }
-.learning a { color: var(--violet); font-weight: 600; font-size: 13px; white-space: nowrap; }
-.learning a:hover { text-decoration: underline; }
-.learning[data-stage=complete] { background: #eff8f1; border-color: #d7ebdc; }
-.learning:is([data-stage=partial], [data-stage=failed]) { background: #fff6e9; border-color: #f0dfc7; }
-#learning[data-running] .learning::after { content: ""; position: absolute; bottom: 0; left: 0; height: 3px; width: 35%; background: var(--violet); animation: reviewing 2s ease-in-out infinite alternate; }
-@keyframes reviewing { to { left: 65%; } }
+#interactions { display: contents; }
+.interactive { overflow-wrap: anywhere; }
+.setup:not(.active):not(:has(details[open])) { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; background: none; border: none; padding: 0 4px; }
+.setup:not(.active):not(:has(details[open]))::before { display: none; }
+.setup:not(.active):not(:has(details[open])) .memory-link { margin: 0; }
+.interactive::before { content: "aloop"; display: block; font-weight: 650; font-size: 13px; color: var(--violet); margin-bottom: 6px; }
+.interactive .account { display: flex; gap: 7px; align-items: center; font-size: 14px; }
+.interactive .account .dot { flex: none; }
+.interactive .notice, #action-error { color: #8b4910; }
+.interactive .explain { color: var(--muted); margin-top: 4px; font-size: 13px; }
+.interactive summary { color: var(--violet); font-size: 14px; font-weight: 600; cursor: pointer; }
+.interactive.active details, .interactive [role=status] { margin-top: 8px; }
+.interactive form { margin-top: 10px; max-width: 630px; }
+.interactive label { display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 14px; font-weight: 550; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.interactive label small { margin-left: auto; }
+.interactive input[type=checkbox] { margin: 0; width: 16px; height: 16px; accent-color: var(--violet); }
+.interactive button { font: inherit; font-weight: 600; font-size: 14px; color: white; background: var(--violet); border: 0; border-radius: 8px; padding: 9px 14px; cursor: pointer; margin: 10px 8px 0 0; }
+.interactive .memory-link { display: inline-block; margin: 10px 12px 0 0; }
+.interactive .facts { margin-top: 12px; font-size: 14px; }
+.interactive .facts p { border-top: 1px solid var(--line); padding: 8px 0; }
+.interactive [data-running] strong::before { content: ""; display: inline-block; width: 12px; height: 12px; border: 2px solid #e4daf7; border-top-color: var(--violet); border-radius: 50%; margin-right: 9px; vertical-align: -2px; animation: reviewing 1s linear infinite; }
+@keyframes reviewing { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
-  #learning[data-running] .learning::after { animation: none; width: 100%; }
+  .interactive [data-running] strong::before { animation: none; }
 }

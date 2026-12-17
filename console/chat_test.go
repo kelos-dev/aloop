@@ -204,3 +204,67 @@ func TestAgentPreferencesPage(t *testing.T) {
 		t.Fatal("saved rule visible without authentication")
 	}
 }
+
+func TestInteractiveChat(t *testing.T) {
+	inbox, err := aloop.OpenInbox(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbox.Close()
+	var reads, calls int
+	handler := testConsole(t, inbox, Config{Password: "test", InteractiveMessages: func() []aloop.InteractiveMessage {
+		reads++
+		if calls != 0 {
+			return []aloop.InteractiveMessage{{ID: "digest", Text: "Digest started", Running: true}}
+		}
+		return []aloop.InteractiveMessage{{
+			ID: "digest", Text: "Private <digest>", Details: []string{"Choose sources"},
+			Choices: []aloop.ChatChoice{{ID: "calendar", Label: "Include <events>"}},
+			Actions: []aloop.ChatAction{{ID: "send", Label: "Prepare", Run: func(ctx context.Context, choices []string) error {
+				calls++
+				if len(choices) != 1 || choices[0] != "calendar" {
+					t.Errorf("unexpected choices %v", choices)
+				}
+				return nil
+			}}},
+		}}
+	}})
+	request := func(method, path string, auth bool, origin string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "https://aloop.example"+path, strings.NewReader("calendar=on"))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if auth {
+			r.SetBasicAuth("aloop", "test")
+		}
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	const action = "/chat/action?message=digest&action=send"
+	request("GET", "/", true, "")
+	request("GET", "/inbox", true, "")
+	request("GET", "/chat", false, "")
+	if request("POST", action, false, "").Code != 401 || request("POST", action, true, "https://other.example").Code != 403 || reads != 0 {
+		t.Fatal("interactive messages must be private and same-origin")
+	}
+	body := request("GET", "/chat", true, "").Body.String()
+	for _, want := range []string{"Private &lt;digest&gt;", "Choose sources", "Include &lt;events&gt;", "Prepare", "/chat/action?message=digest&amp;action=send"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if request("POST", action, true, "").Code != 204 || calls != 1 {
+		t.Fatal("action did not run")
+	}
+	if body = request("GET", "/chat", true, "").Body.String(); !strings.Contains(body, "Digest started") || !strings.Contains(body, "data-running") || strings.Contains(body, "Prepare") {
+		t.Fatal("expected the live result in place of the action")
+	}
+	if request("POST", action, true, "").Code != 409 || calls != 1 {
+		t.Fatal("replayed a withdrawn action")
+	}
+	if history, err := inbox.ChatMessages("", 10); err != nil || len(history) != 0 {
+		t.Fatal("interactive messages must not enter conversation history")
+	}
+}

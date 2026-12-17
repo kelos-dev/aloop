@@ -284,6 +284,7 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 		web := console.Config{Location: zone, DailyAt: cfg.DailyAt, Password: password, BrowserPush: push, Memory: agent.MemorySnapshot}
 		if google != nil {
 			web.Google = google
+			web.RetryInitialLearning = func() error { return google.QueueInitialLearning(inbox) }
 		}
 		handler, err := console.New(inbox, web)
 		if err != nil {

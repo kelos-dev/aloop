@@ -1,11 +1,14 @@
 const transcript = document.querySelector('#conversation');
 const jump = document.querySelector('.jump-unread');
+const interactions = document.querySelector('#interactions');
 const later = document.querySelector('#later-messages');
 const query = new URLSearchParams(location.search);
 const divider = () => transcript.querySelector('.unread-divider');
 let saving = false;
 let frame = 0;
 let jumpTarget;
+let refreshTimer;
+let refreshRequest;
 
 function scrollToMessage(node) {
   transcript.scrollTop += node.getBoundingClientRect().top - transcript.getBoundingClientRect().top;
@@ -44,7 +47,42 @@ for (const event of ['scroll', 'resize', 'focus']) {
 transcript.addEventListener('scroll', scheduleReadCheck);
 document.addEventListener('visibilitychange', scheduleReadCheck);
 scheduleReadCheck();
-if (!query.has('before') && later.hidden) window.setTimeout(refreshChat, 4000);
+scheduleRefresh();
+
+interactions.addEventListener('click', event => {
+  if (!event.target.matches('.memory-link') || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  event.preventDefault();
+  if (query.has('facts')) query.delete('facts');
+  else query.set('facts', '');
+  refreshChat();
+});
+
+interactions.addEventListener('submit', async event => {
+  const form = event.target;
+  if (!form.matches('form[action="/chat/action"]')) return;
+  event.preventDefault();
+  const button = event.submitter;
+  if (!button) return;
+  const error = document.querySelector('#action-error');
+  error.hidden = true;
+  const body = new URLSearchParams(new FormData(form));
+  for (const option of form.querySelectorAll('button')) option.disabled = true;
+  try {
+    const response = await fetch(button.formAction, {method: 'POST', body});
+    if (!response.ok) throw new Error();
+  } catch {
+    error.textContent = 'Couldn’t complete the action. Check the latest message and try again.';
+    error.hidden = false;
+  } finally {
+    for (const option of form.querySelectorAll('button')) option.disabled = false;
+    refreshChat();
+  }
+});
+
+function scheduleRefresh() {
+  if ((query.has('before') || !later.hidden) && !interactions.querySelector('[data-running]')) return;
+  refreshTimer = window.setTimeout(refreshChat, 4000);
+}
 
 function scheduleReadCheck() {
   if (!frame) frame = requestAnimationFrame(checkVisibleMessages);
@@ -88,20 +126,28 @@ async function checkVisibleMessages() {
 }
 
 async function refreshChat() {
+  window.clearTimeout(refreshTimer);
+  refreshRequest?.abort();
+  const request = new AbortController();
+  refreshRequest = request;
   try {
     if (document.visibilityState !== 'visible') return;
     const url = new URL('/chat', location.origin);
+    for (const key of ['connect', 'google', 'facts']) {
+      if (query.has(key)) url.searchParams.set(key, query.get(key));
+    }
     const last = transcript.querySelector('article:last-of-type');
     if (last) url.searchParams.set('after', last.dataset.messageId);
-    const response = await fetch(url, {cache: 'no-store'});
+    const response = await fetch(url, {cache: 'no-store', signal: request.signal});
     document.querySelector('#chat-sign-in').hidden = response.status !== 401;
     if (!response.ok) return;
     const page = new DOMParser().parseFromString(await response.text(), 'text/html');
     const next = page.querySelector('#conversation');
     if (next) {
-      const learning = document.querySelector('#learning');
-      const status = page.querySelector('#learning');
-      if (learning && status && learning.innerHTML !== status.innerHTML) learning.replaceWith(status);
+      if (query.has('before') || !later.hidden) {
+        updateInteractions(next.querySelector('#interactions'));
+        return;
+      }
       updateTranscript(next);
       const nextLink = page.querySelector('#later-messages');
       if (!nextLink.hidden) {
@@ -113,7 +159,7 @@ async function refreshChat() {
   } catch {
     // A subsequent poll can recover from a temporary network failure.
   } finally {
-    if (later.hidden) window.setTimeout(refreshChat, 4000);
+    if (request === refreshRequest) scheduleRefresh();
   }
 }
 
@@ -128,8 +174,8 @@ function updateTranscript(next) {
       transcript.querySelector('.empty')?.remove();
       const marker = incoming.previousElementSibling?.matches('.unread-divider') && !divider()
         ? incoming.previousElementSibling : null;
-      if (marker) transcript.append(marker);
-      transcript.append(incoming);
+      if (marker) interactions.before(marker);
+      interactions.before(incoming);
       if (!firstArrival && incoming.hasAttribute('data-unread')) {
         firstArrival = marker || incoming;
       }
@@ -138,6 +184,7 @@ function updateTranscript(next) {
     if (!incoming.hasAttribute('data-unread')) delete current.dataset.unread;
     if (!incoming.querySelector(':scope > small')) finishQuestion(current);
   }
+  updateInteractions(next.querySelector('#interactions'));
   if (atEnd && document.hasFocus()) {
     if (firstArrival) scrollToMessage(firstArrival);
     else transcript.scrollTop = transcript.scrollHeight;
@@ -150,4 +197,29 @@ function finishQuestion(question) {
     pending.remove();
     question.querySelector(':scope > a').hidden = false;
   }
+}
+
+// Keep in-progress selections, expanded details and focus across ordinary polls.
+function updateInteractions(next) {
+  const current = new Map(Array.from(interactions.children, node => [node.dataset.interaction, node]));
+  for (const incoming of Array.from(next.children)) {
+    const prior = current.get(incoming.dataset.interaction);
+    current.delete(incoming.dataset.interaction);
+    if (!prior) {
+      transcript.querySelector('.empty')?.remove();
+      interactions.append(incoming);
+      continue;
+    }
+    const settings = prior.querySelector('#connections');
+    const replacement = incoming.querySelector('#connections');
+    if (settings && replacement && settings.innerHTML === replacement.innerHTML) {
+      replacement.open = settings.open;
+      if (prior.isEqualNode(incoming)) continue;
+      replacement.replaceWith(settings);
+    }
+    if (!prior.isEqualNode(incoming)) prior.replaceWith(incoming);
+  }
+  for (const removed of current.values()) removed.remove();
+  const empty = next.parentElement.querySelector('.empty');
+  if (empty && !transcript.querySelector('.empty, article')) interactions.before(empty);
 }

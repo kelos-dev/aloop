@@ -115,7 +115,7 @@ func TestDashboardGoogleConsent(t *testing.T) {
 		r.Header.Set("Sec-Fetch-Mode", "navigate")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
-		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login?next=%2Finbox" || exchanges != 0 {
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login?next=%2Fchat" || exchanges != 0 {
 			t.Fatalf("unauthenticated Google navigation: %d, %q", w.Code, w.Header().Get("Location"))
 		}
 	}
@@ -156,6 +156,26 @@ func TestDashboardGoogleConsent(t *testing.T) {
 		}
 		return personal.GoogleCallback + "?code=fixture&state=" + url.QueryEscape(c.Value), c
 	}
+	if r := request("POST", "/chat", origin, "message=%2Fconnect", true, nil); r.Header.Get("Location") != "/chat?connect=google" {
+		t.Fatal("expected /connect to open the Google choices")
+	}
+	chat := func(path string) string {
+		r := request("GET", path, "", "", true, nil)
+		defer r.Body.Close()
+		page, err := io.ReadAll(r.Body)
+		if err != nil || r.StatusCode != 200 {
+			t.Fatalf("request to %s returned %d, %v", path, r.StatusCode, err)
+		}
+		return string(page)
+	}
+	if page := chat("/chat"); !strings.Contains(page, "Connect with Google") || !strings.Contains(page, `id="connections" open`) {
+		t.Fatal("missing Google setup in empty Chat")
+	}
+	cancel, cookie := start(false, false)
+	cancel = strings.Replace(cancel, "code=fixture", "error=access_denied", 1)
+	if r := request("GET", cancel, "", "", true, cookie); r.Header.Get("Location") != "/chat?google=cancelled" || exchanges != 0 || !strings.Contains(chat(r.Header.Get("Location")), "authorization was cancelled") {
+		t.Fatal("cancelled consent did not return to Chat")
+	}
 	pathAndQuery, c := start(true, true)
 	for _, tc := range []struct {
 		cookie *http.Cookie
@@ -168,7 +188,7 @@ func TestDashboardGoogleConsent(t *testing.T) {
 		}
 	}
 	r := request("GET", pathAndQuery, "", "", true, c)
-	if r.Header.Get("Location") != "/inbox?google=connected" || exchanges != 1 {
+	if r.Header.Get("Location") != "/chat?google=connected" || exchanges != 1 {
 		t.Fatal("grant was not accepted")
 	}
 	progress, err := agent.MemorySnapshot()
@@ -187,18 +207,23 @@ func TestDashboardGoogleConsent(t *testing.T) {
 	if cursor, err := inbox.Cursor("gmail:user@example.com"); err != nil || !strings.HasPrefix(cursor, "100/") {
 		t.Fatal("mail collection did not begin at consent")
 	}
-	r = request("GET", "/inbox", "", "", true, nil)
-	page, err := io.ReadAll(r.Body)
-	if err != nil || !strings.Contains(string(page), "user@example.com") || strings.Contains(string(page), "refresh-private") {
+	if page := chat("/inbox?google=connected"); strings.Contains(page, "user@example.com") || strings.Contains(page, "/oauth/google/connect") || strings.Contains(page, "Getting ready") {
+		t.Fatal("provider setup appeared in Signal inbox")
+	}
+	page := chat("/chat?google=connected")
+	if !strings.Contains(page, "user@example.com") || strings.Contains(page, "refresh-private") || !strings.Contains(page, "Getting ready to learn about you") {
 		t.Fatal("incorrect private connection status")
 	}
-	if !strings.Contains(string(page), `name="calendar" checked`) || !strings.Contains(string(page), "Gmail · Google Docs · Google Calendar") {
+	if !strings.Contains(page, `name="calendar" checked`) || !strings.Contains(page, "Gmail · Google Docs · Google Calendar") {
 		t.Fatal("missing Calendar access on the reconnect form")
+	}
+	if history, err := inbox.ChatMessages("", 1); err != nil || len(history) != 0 {
+		t.Fatal("connection setup entered chat history")
 	}
 	granted = drive
 	pathAndQuery, c = start(false, false)
 	r = request("GET", pathAndQuery, "", "", true, c)
-	if r.Header.Get("Location") != "/inbox?google=failed" {
+	if r.Header.Get("Location") != "/chat?google=failed" || !strings.Contains(chat(r.Header.Get("Location")), "Could not connect") {
 		t.Fatal("accepted a grant without Gmail access")
 	}
 	if _, docs, events := connection.Status(); !docs || !events {

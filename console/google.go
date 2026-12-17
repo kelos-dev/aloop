@@ -13,7 +13,7 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// GoogleConnection enables Google consent in the signal inbox.
+// GoogleConnection enables Google consent in Chat.
 type GoogleConnection interface {
 	Status() (email string, drive, calendar bool)
 	RedirectURL() string
@@ -45,7 +45,7 @@ func registerGoogle(mux *http.ServeMux, google GoogleConnection, inbox *aloop.In
 			w.Header().Set("Referrer-Policy", "no-referrer")
 			if status := auth.status(w, r); status != http.StatusOK {
 				if status == http.StatusUnauthorized && browserNavigation(r) {
-					http.Redirect(w, r, loginURL(&url.URL{Path: "/inbox"}, ""), http.StatusSeeOther)
+					http.Redirect(w, r, loginURL(&url.URL{Path: "/chat"}, ""), http.StatusSeeOther)
 					return
 				}
 				http.Error(w, http.StatusText(status), status)
@@ -77,7 +77,7 @@ func registerGoogle(mux *http.ServeMux, google GoogleConnection, inbox *aloop.In
 		state := r.URL.Query().Get("state")
 		c, err := r.Cookie(cookie.Name)
 		if err != nil || state == "" || c.Value != state {
-			http.Error(w, "Invalid Google consent session. Start again from the signal inbox.", http.StatusBadRequest)
+			http.Error(w, "Invalid Google consent session. Start again from Chat.", http.StatusBadRequest)
 			return
 		}
 		mu.Lock()
@@ -87,7 +87,7 @@ func registerGoogle(mux *http.ServeMux, google GoogleConnection, inbox *aloop.In
 		}
 		mu.Unlock()
 		if flow.state != state || time.Now().After(flow.expires) {
-			http.Error(w, "Google consent session expired. Start again from the signal inbox.", http.StatusBadRequest)
+			http.Error(w, "Google consent session expired. Start again from Chat.", http.StatusBadRequest)
 			return
 		}
 		expired := cookie
@@ -101,12 +101,12 @@ func registerGoogle(mux *http.ServeMux, google GoogleConnection, inbox *aloop.In
 				result = "failed"
 			}
 		}
-		http.Redirect(w, r, "/inbox?google="+result, http.StatusSeeOther)
+		http.Redirect(w, r, "/chat?google="+result, http.StatusSeeOther)
 	}))
 	return nil
 }
 
-func googleMessage(result string) string {
+func googleResult(result string) string {
 	switch result {
 	case "cancelled":
 		return "Google authorization was cancelled."
@@ -114,5 +114,21 @@ func googleMessage(result string) string {
 		return "Could not connect. Check that the Gmail API is enabled and grant Gmail read access, then try again."
 	default:
 		return ""
+	}
+}
+
+func googleMessage(google GoogleConnection) *aloop.InteractiveMessage {
+	email, drive, calendar := google.Status()
+	text := ""
+	if email != "" {
+		text = "Google connected · " + email
+	}
+	return &aloop.InteractiveMessage{
+		ID: "google", Text: text,
+		Choices: []aloop.ChatChoice{
+			{ID: "gmail", Label: "Gmail", Required: true},
+			{ID: "drive", Label: "Google Docs", Checked: drive},
+			{ID: "calendar", Label: "Google Calendar", Checked: calendar},
+		},
 	}
 }
