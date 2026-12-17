@@ -280,6 +280,21 @@ func TestRecentNotifications(t *testing.T) {
 	if err != nil || len(got) != 2 || got[0].Message != "third" || got[1].Message != "second" || !got[0].Sent.Equal(time.Unix(3, 0)) {
 		t.Fatalf("recent = %+v, err = %v", got, err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, ".pending-test"), []byte("unpublished"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	inbox, err := aloop.OpenInbox(filepath.Join(t.TempDir(), "inbox.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbox.Close()
+	if err := notes.ImportChat(inbox); err != nil {
+		t.Fatal(err)
+	}
+	imported, err := inbox.RecentNotifications(4)
+	if err != nil || len(imported) != 3 || imported[0].Message != "third" || imported[2].Message != "first" {
+		t.Fatalf("imported = %+v, err = %v", imported, err)
+	}
 }
 
 func TestMaildirReadByMessageID(t *testing.T) {

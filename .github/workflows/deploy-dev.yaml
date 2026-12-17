@@ -32,7 +32,10 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          go-version-file: examples/personal/go.mod
+          cache-dependency-path: |
+            go.sum
+            examples/personal/go.sum
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: arm64
@@ -77,7 +80,7 @@ jobs:
           persist-credentials: false
       - name: Deploy aloop and wait for rollout
         if: steps.revision.outputs.current == 'true'
-        working-directory: deploy/dev
+        working-directory: examples/personal/deploy/dev
         env:
           ALOOP_NAMESPACE: ${{ vars.ALOOP_NAMESPACE || 'aloop' }}
           IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}

@@ -28,19 +28,22 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          go-version-file: examples/personal/go.mod
+          cache-dependency-path: |
+            go.sum
+            examples/personal/go.sum
       - run: make ${{ matrix.target }}
         env:
           TEST_FLAGS: -race
           VERSION: ci
       - name: Test dev rollout and storage
         if: matrix.target == 'image'
-        working-directory: deploy/dev
+        working-directory: examples/personal/deploy/dev
         run: |
           image=ghcr.io/kelos-dev/aloop:ci
           kind create cluster --wait 2m
           kind load docker-image "$image"
-          CODEX_AUTH_JSON=$(node ../../.github/tests/codex-oauth.cjs seed)
+          CODEX_AUTH_JSON=$(node ../tests/codex-oauth.cjs seed)
           export CODEX_AUTH_JSON
           export ALOOP_WEB_PASSWORD=test
           kustomize edit add patch --kind Deployment --name aloop --patch \
@@ -65,8 +68,9 @@ jobs:
           curl -fsS -u aloop:test "$url/inbox" -o "$RUNNER_TEMP/inbox.html"
           grep -Fq 'Filter signals' "$RUNNER_TEMP/inbox.html"
           kubectl exec deployment/aloop -- sh -ec 'test -s inbox.db && touch Maildir/tmp/persistence-test'
-          bash ../../.github/tests/dev-namespace.sh
+          bash ../tests/dev-namespace.sh
           kubectl config set-context --current --namespace=aloop
           kubectl exec deployment/aloop -- /etc/aloop/codex --version
-          bash ../../.github/tests/dev-refresh.sh aloop
+          bash ../tests/dev-refresh.sh aloop
+          bash ../tests/dev-agora.sh
           curl -fsS -u aloop:test "$url/inbox" -o /dev/null

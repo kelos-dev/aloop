@@ -1,0 +1,22 @@
+module github.com/kelos-dev/aloop/examples/personal
+
+go 1.27.4
+
+require (
+	github.com/emersion/go-message v0.18.2
+	github.com/kelos-dev/agora v0.0.0-20261216144553-1bf60b69916f
+	github.com/kelos-dev/aloop v0.0.0-20261217014941-4c742cd3c8aa
+	golang.org/x/oauth2 v0.36.0
+)
+
+require (
+	github.com/SherClockHolmes/webpush-go v1.4.0 // indirect
+	github.com/golang-jwt/jwt/v5 v5.3.1 // indirect
+	github.com/yuin/goldmark v1.7.16 // indirect
+	go.etcd.io/bbolt v1.4.3 // indirect
+	golang.org/x/crypto v0.55.0 // indirect
+	golang.org/x/sys v0.49.0 // indirect
+	golang.org/x/text v0.41.0 // indirect
+)
+
+replace github.com/kelos-dev/aloop => ../..

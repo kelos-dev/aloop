@@ -3,7 +3,7 @@ set -euo pipefail
 
 namespace=${1:?supply the dev namespace}
 
-kubectl exec -i deployment/aloop -- sh -ec 'mkdir /tmp/oauth-test; cat > /tmp/oauth-test/server.cjs' < ../../.github/tests/codex-oauth.cjs
+kubectl exec -i deployment/aloop -- sh -ec 'mkdir /tmp/oauth-test; cat > /tmp/oauth-test/server.cjs' < ../tests/codex-oauth.cjs
 kubectl exec -i deployment/aloop -- sh -es <<'POD'
 cat > /tmp/oauth-test/codex <<'SH'
 #!/bin/sh

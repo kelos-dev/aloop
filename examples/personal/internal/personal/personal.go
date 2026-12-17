@@ -142,8 +142,10 @@ func (m MailSources) readDoc(ctx context.Context, c aloop.Call) (string, error) 
 
 func Tools(m MailSources, t *Tasks, n *Notifications) []aloop.Tool {
 	tools := []aloop.Tool{
-		aloop.ChatRead(aloop.ToolSpec{Name: "read_email", Description: "Read the referenced email"}.Bind(m.read)),
 		aloop.ToolSpec{Name: "notify", Description: "Send the user a text notification", Parameters: []string{"message"}, Effect: true}.Bind(n.Send),
+	}
+	if m.Maildir != nil || m.Google != nil {
+		tools = append(tools, aloop.ChatRead(aloop.ToolSpec{Name: "read_email", Description: "Read the referenced email"}.Bind(m.read)))
 	}
 	if m.Google != nil {
 		tools = append(tools,

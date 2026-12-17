@@ -54,6 +54,11 @@ spec:
           env:
             - name: CODEX_HOME
               value: /var/lib/aloop/codex
+            - name: AGORA_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: aloop-credentials
+                  key: AGORA_TOKEN
             - name: ALOOP_WEB_PASSWORD
               valueFrom:
                 secretKeyRef:

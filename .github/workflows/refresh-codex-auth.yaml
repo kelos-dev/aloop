@@ -36,7 +36,7 @@ jobs:
           gh secret set "$probe" --repo "$GITHUB_REPOSITORY" --env dev --body probe
           gh secret delete "$probe" --repo "$GITHUB_REPOSITORY" --env dev
       - name: Refresh the dev login and publish it to Kubernetes and GitHub
-        working-directory: deploy/dev
+        working-directory: examples/personal/deploy/dev
         env:
           GH_TOKEN: ${{ steps.secret-manager.outputs.token }}
           CODEX_AUTH_JSON: ${{ secrets.CODEX_AUTH_JSON }}

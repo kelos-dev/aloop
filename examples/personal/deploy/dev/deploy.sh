@@ -24,9 +24,12 @@ if [[ $namespace == aloop ]]; then
 fi
 
 kustomize edit set namespace "$namespace"
+kubectl -n "$namespace" apply -k . -l app.kubernetes.io/name=aloop-agora
+kubectl -n "$namespace" rollout status deployment/aloop-agora --timeout=5m
 bash prepare-credentials.sh "$namespace"
 kubectl -n "$namespace" apply -k .
 kubectl -n "$namespace" rollout status deployment/aloop --timeout=5m
+bash check-agora.sh "$namespace" >/dev/null
 
 if [[ $migrating == true ]]; then
   # Delete the old Deployment last so an interrupted cleanup resumes on the next rollout.

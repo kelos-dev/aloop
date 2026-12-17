@@ -76,6 +76,7 @@ func TestE2EOneShotUsesConfiguredRolesAndReopensInbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("TODOIST_API_TOKEN", "")
+	t.Setenv("AGORA_TOKEN", "unused-without-agora-url")
 	t.Setenv("OPENAI_API_KEY", "")
 	binary := filepath.Join(dir, "aloop")
 	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".")

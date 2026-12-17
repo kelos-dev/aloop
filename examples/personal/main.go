@@ -14,13 +14,15 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/kelos-dev/aloop"
 	"github.com/kelos-dev/aloop/backend"
 	"github.com/kelos-dev/aloop/console"
-	"github.com/kelos-dev/aloop/internal/personal"
+	"github.com/kelos-dev/aloop/examples/personal/agora"
+	"github.com/kelos-dev/aloop/examples/personal/internal/personal"
 )
 
 type modelConfig struct {
@@ -33,6 +35,7 @@ type modelConfig struct {
 }
 
 type config struct {
+	AgoraURL          string      `json:"agora_url"`
 	GoogleRedirectURL string      `json:"google_redirect_url"`
 	Prompt            string      `json:"prompt"`
 	Triage            modelConfig `json:"triage"`
@@ -163,24 +166,38 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 		return errors.New("trailing configuration data")
 	}
 	googleClient := os.Getenv("GOOGLE_OAUTH_CLIENT_JSON")
-	if interval <= 0 || cfg.Inbox == "" || cfg.Timezone == "" || (cfg.Maildir == "" && googleClient == "") {
-		return errors.New("positive poll interval, inbox, timezone and a mail source required")
+	hasMail := cfg.Maildir != "" || googleClient != ""
+	if interval <= 0 || cfg.Inbox == "" || cfg.Timezone == "" || (!hasMail && cfg.AgoraURL == "") {
+		return errors.New("positive poll interval, inbox, timezone and a mail or Agora source required")
 	}
 	zone, err := time.LoadLocation(cfg.Timezone)
 	if err != nil {
 		return err
 	}
-	at, err := time.Parse("15:04", cfg.DailyAt)
-	if err != nil {
-		return err
+	var mailbox *agora.Mailbox
+	if cfg.AgoraURL != "" {
+		mailbox, err = agora.New(cfg.AgoraURL, os.Getenv("AGORA_TOKEN"), &http.Client{Timeout: 45 * time.Second})
+		if err != nil {
+			return fmt.Errorf("configure Agora with agora_url and AGORA_TOKEN: %w", err)
+		}
 	}
-	triage, err := makeTriage(cfg.Triage)
-	if err != nil {
-		return err
+	var at time.Time
+	if hasMail || cfg.DailyAt != "" {
+		at, err = time.Parse("15:04", cfg.DailyAt)
+		if err != nil {
+			return err
+		}
 	}
 	worker, err := makeModel(cfg.Worker)
 	if err != nil {
 		return err
+	}
+	triage := aloop.PromptTriage(worker)
+	if hasMail || cfg.DailyAt != "" || cfg.Triage != (modelConfig{}) {
+		triage, err = makeTriage(cfg.Triage)
+		if err != nil {
+			return err
+		}
 	}
 	var m *personal.Maildir
 	if cfg.Maildir != "" {
@@ -216,6 +233,10 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 		return err
 	}
 	tools := personal.Tools(personal.MailSources{Maildir: m, Google: google}, tasks, notifications)
+	if mailbox != nil {
+		tools = append(tools, mailbox.Tools()...)
+		triage = agora.Triage(inbox, triage)
+	}
 	agent, err := aloop.New(inbox, cfg.Prompt, zone, triage, worker, tools...)
 	if err != nil {
 		return err
@@ -224,20 +245,27 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 	if google != nil {
 		sources = append(sources, google)
 	}
-	sources = append(sources, aloop.SignalSourceFunc(func(ctx context.Context, sink aloop.SignalSink) error {
-		var mail []aloop.Entry
-		var err error
-		if m != nil {
-			mail, err = m.Collect(ctx, sink)
-		}
-		// Deliver local mail and its digest timer in the same snapshot.
-		batch := append(mail, personal.Daily(time.Now().In(zone), at.Hour(), at.Minute())...)
-		return errors.Join(err, sink.Append(batch...))
-	}))
+	if cfg.DailyAt != "" {
+		sources = append(sources, aloop.SignalSourceFunc(func(ctx context.Context, sink aloop.SignalSink) error {
+			var mail []aloop.Entry
+			var err error
+			if m != nil {
+				mail, err = m.Collect(ctx, sink)
+			}
+			// Deliver local mail and its digest timer in the same snapshot.
+			batch := append(mail, personal.Daily(time.Now().In(zone), at.Hour(), at.Minute())...)
+			return errors.Join(err, sink.Append(batch...))
+		}))
+	}
 	if once {
+		if mailbox != nil {
+			sources = append(sources, mailbox)
+		}
 		return agent.RunOnce(ctx, sources...)
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
+	var listeners sync.WaitGroup
+	defer listeners.Wait()
 	defer cancel(nil)
 	if cfg.WebListen != "" {
 		password := os.Getenv("ALOOP_WEB_PASSWORD")
@@ -277,14 +305,12 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 			}
 		}()
 		if push != nil {
-			stopped := make(chan struct{})
-			go func() {
-				defer close(stopped)
-				push.Run(ctx)
-			}()
-			defer func() { cancel(nil); <-stopped }()
+			listeners.Go(func() { push.Run(ctx) })
 		}
 		slog.Info("Dashboard listening", "address", listener.Addr())
+	}
+	if mailbox != nil {
+		listeners.Go(func() { mailbox.Listen(ctx, inbox) })
 	}
 	err = agent.Run(ctx, interval, sources...)
 	cancel(err)

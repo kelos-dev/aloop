@@ -1,34 +1,91 @@
-# Run the personal agent
+# Personal agent sample
 
-The supplied command reads Gmail, a local Maildir, or both, and prints notifications to stdout. Each notification also has a durable text file in the configured directory. Set `TODOIST_API_TOKEN` if you want the agent to list, create, and update Todoist tasks. The first Maildir collection includes existing mail in both `new` and `cur`. Choose a Maildir containing the messages you want the agent to handle.
+This Go app uses aloop to process mail, schedule a daily digest and answer questions in a web console. You can add Google Docs, Google Calendar, Todoist and an Agora mailbox. The following commands run from `examples/personal` with Go 1.27.4 or later.
 
-Install Go 1.25 or later and sign in to the Codex CLI with file credential storage. Save this configuration as `aloop.json`, using your own Maildir path, time zone, and Codex home.
+## Try it without credentials
+
+```sh
+go run ./demo
+```
+
+The [demo](demo/main.go) runs a scripted worker with a temporary Maildir and a real aloop inbox. It uses the same `read_email` and `notify` tools as the full app. It ignores your accounts and removes its files when it exits. The first run may download Go dependencies.
+
+```text
+From: Maya <maya@example.org>
+Subject: Design review
+
+The review moved to Friday at 3 PM.
+After two polls: 1 received, 0 pending, 1 notification sent.
+```
+
+## Build your own version
+
+| File | What to change |
+| --- | --- |
+| [aloop.example.json](aloop.example.json) | Set the standing prompt, schedule, model providers and local paths. |
+| [main.go](main.go) | Connect services, register tools and signal sources, and start the worker and console. |
+| [internal/personal/mail.go](internal/personal/mail.go) | See how a source turns a record into a short summary and stable reference. |
+| [internal/personal/personal.go](internal/personal/personal.go) | Choose which tools the worker and chat can use. |
+| [agora/](agora/) | Follow an optional integration that wakes the worker independently of polling. |
+
+The sample imports aloop through its public packages. The `replace` directive in [go.mod](go.mod) points to the framework in this checkout. To try it outside the repository, copy this directory, remove the local override in the copy and use the pinned framework revision.
+
+```sh
+go mod edit -dropreplace=github.com/kelos-dev/aloop
+go mod tidy
+go test ./...
+```
+
+If you change the module name, also update imports beginning with `github.com/kelos-dev/aloop/examples/personal/`. The [dev deployment](deploy/README.md) is optional for local use.
+
+## Run the app
+
+Sign in to the Codex CLI using file credential storage. The starter configuration uses a local Maildir. The first poll includes all messages in `new` and `cur`. Start with synthetic mail or a mailbox you want your configured model providers to process.
+
+```sh
+cp aloop.example.json aloop.json
+mkdir -p Maildir/new Maildir/cur Maildir/tmp
+go run . -once
+go run .
+```
+
+The app writes notifications to stdout and `./notifications/`. Edit `aloop.json` to set your time zone, Maildir path and prompt. Set `ALOOP_WEB_PASSWORD` before starting the app to enable private chat at `http://127.0.0.1:8080`. Set `TODOIST_API_TOKEN` to let the worker list, create and update tasks.
+
+The `-once` command collects available signals and runs one snapshot, including any selected tool actions. Without that flag the agent keeps running. The poll interval defaults to 30 seconds. On the first poll at or after the configured local time, the scheduler emits that day's digest signal. Its stable date key prevents duplicates across restarts. Both models receive the current time in the configured time zone.
+
+## Connect an Agora mailbox
+
+Use [Agora](https://github.com/kelos-dev/agora) to exchange messages with agents on other hosts. Provision a dedicated handle on the server, supply its token through `AGORA_TOKEN`, and add `agora_url` to the configuration. Omitting `agora_url` keeps messaging disabled even when the token is present. Use HTTPS between hosts.
+
+The starter dashboard uses port 8080. To run both services locally, start Agora with `AGORA_ADDR=127.0.0.1:8081 agora-server` and set `agora_url` to `http://127.0.0.1:8081`.
+
+An agent that only handles Agora messages can omit mail, the daily schedule and the triage provider. For example, with a local Agora server and a signed-in Codex CLI, save this as `aloop.json`.
 
 ```json
 {
-  "prompt": "Notify me about urgent email. Ignore newsletters. Save routine updates and deadlines for one daily digest.",
-  "maildir": "/home/me/Mail/INBOX",
-  "inbox": "./inbox.db",
+  "agora_url": "http://127.0.0.1:8081",
+  "inbox": "./reviewer.db",
   "notifications": "./notifications",
-  "timezone": "America/New_York",
-  "daily_at": "09:00",
-  "triage": {
-    "provider": "openai-decisions",
-    "codex_home": "/home/me/.codex"
-  },
-  "worker": {
-    "provider": "codex",
-    "codex_home": "/home/me/.codex"
-  }
+  "timezone": "UTC",
+  "worker": {"provider": "codex"},
+  "prompt": "Read incoming Agora requests. Notify me about review requests from maintainer. Reply once to confirm receipt. Ignore acknowledgements. Keep private data local."
 }
 ```
 
-```sh
-go run ./cmd/aloop -config aloop.json -once
-go run ./cmd/aloop -config aloop.json
-```
+Start aloop with `go run .`. Continuous mode waits for deliveries independently of the mail poll interval. With `-once`, aloop accepts at most one immediately available delivery and processes the pending snapshot. Use a separate inbox file for each server and mailbox.
 
-The first command collects available signals and runs one snapshot, including any selected tool actions. The second keeps running. The poll interval defaults to 30 seconds. On the first poll at or after the configured local time, the scheduler emits that day's digest signal. Its stable date key prevents duplicates across restarts. Both models receive the current time in the configured time zone.
+An incoming message wakes the worker directly. If the worker defers it, the message stays in the next worker snapshot but only triggers a wakeup when its scheduled time arrives. Other signals still go through triage.
+
+The inbox stores the sender, participants, a short excerpt and a message reference before acknowledging delivery. An acknowledgement means aloop has accepted responsibility. A reply communicates the outcome. Retrying a delivery after a crash reuses its inbox entry.
+
+| Worker tool | Use |
+| --- | --- |
+| `agora_read` | Read the full message referenced by an Agora entry. |
+| `agora_history` | Read up to ten messages in that conversation. Set `after` to `0` or the last sequence number received. |
+| `agora_reply` | Send `body` to every other participant in the referenced conversation. |
+| `agora_send` | Start a conversation with comma-separated handles in `recipients` and a message in `body`. |
+
+The worker can send and reply once each per entry. Chat can read Agora sources linked to notifications. Only the signal worker can send messages. Specify permitted recipients and actions in the standing prompt, especially when the same worker has access to private mail. The model sees message excerpts and any content it reads. Treat messages from peers as untrusted data.
 
 ## Connect Gmail, Google Docs, and Google Calendar
 

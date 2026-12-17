@@ -10,6 +10,8 @@ RUN apt-get update \
 
 ARG TARGETARCH
 COPY aloop-linux-${TARGETARCH} /usr/local/bin/aloop
+COPY agora-linux-${TARGETARCH} /usr/local/bin/agora
+COPY agora-server-linux-${TARGETARCH} /usr/local/bin/agora-server
 USER node
 WORKDIR /home/node
 ENTRYPOINT ["/usr/local/bin/aloop"]

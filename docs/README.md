@@ -10,5 +10,5 @@ aloop is a Go framework for building an agent around a standing prompt, a durabl
 ## Work on this repository
 
 - [Develop the framework](development.md) maps the packages to their responsibilities and lists build and test commands.
-- [Run the personal agent](personal-agent.md) covers local setup, model providers, connected accounts and dashboard usage.
-- [Deploy the personal agent to dev](dev-deployment.md) covers cluster setup, rollout and credential refresh.
+- [Run the personal agent](../examples/personal/README.md) covers local setup, model providers, connected accounts and dashboard usage.
+- [Deploy the personal agent to dev](../examples/personal/deploy/README.md) covers cluster setup, rollout and credential refresh.
