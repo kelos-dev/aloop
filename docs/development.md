@@ -19,7 +19,8 @@ The [framework](../go.mod) uses Go 1.25 or later. The [personal agent sample](..
 | `make demo` | Run the sample with synthetic mail and a scripted worker. |
 | `make verify` | Check Go formatting, module files, and `go vet`. |
 | `make build` | Build the personal agent executable at `bin/aloop`. |
-| `make test` | Run unit and component tests. |
+| `make test` | Run Go unit and component tests. |
+| `node --test console/chat.test.cjs` | Test chat keyboard shortcuts and touch input with Node.js. |
 | `make test-e2e` | Exercise the CLI across process restarts and run the email-to-digest scenario with local fixtures. |
 | `make image` | Build and load `ghcr.io/kelos-dev/aloop:latest` with Docker Buildx for the local Linux architecture. |
 

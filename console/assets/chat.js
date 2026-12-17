@@ -20,6 +20,21 @@ if (query.has('after')) {
   transcript.scrollTop = transcript.scrollHeight;
 }
 
+// Touch keyboards may have no Shift+Enter, so keep Return available for new lines.
+if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+  const composer = document.querySelector('#chat-message');
+  const hint = document.querySelector('#chat-shortcuts');
+  hint.hidden = false;
+  composer.setAttribute('aria-describedby', hint.id);
+  composer.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.shiftKey) return;
+    // Some browsers end composition before firing the Enter that confirms an IME candidate.
+    if (event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    if (!event.repeat && composer.value.trim()) composer.form.requestSubmit();
+  });
+}
+
 jump.addEventListener('click', () => {
   if (jumpTarget) scrollToMessage(jumpTarget);
 });
