@@ -2,6 +2,8 @@ package console
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +16,27 @@ import (
 
 	"github.com/kelos-dev/aloop"
 )
+
+func TestChatScriptVersion(t *testing.T) {
+	inbox, err := aloop.OpenInbox(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbox.Close()
+	handler := testConsole(t, inbox, Config{Password: "password"})
+	session := sessionRequest(handler, "POST", "/login", url.Values{"password": {"password"}}, nil, "").Result().Cookies()[0]
+	page := sessionRequest(handler, "GET", "/chat", nil, session, "")
+	script := sessionRequest(handler, "GET", "/assets/chat.js", nil, nil, "")
+	digest := sha256.Sum256(script.Body.Bytes())
+	src := "/assets/chat.js?v=" + hex.EncodeToString(digest[:8])
+	if !strings.Contains(page.Body.String(), `src="`+src+`"`) {
+		t.Fatalf("chat page missing script URL %q", src)
+	}
+	versioned := sessionRequest(handler, "GET", src, nil, nil, "")
+	if versioned.Code != http.StatusOK || versioned.Body.String() != script.Body.String() {
+		t.Fatal("versioned URL did not serve the chat script")
+	}
+}
 
 func TestPrivateChat(t *testing.T) {
 	inbox, err := aloop.OpenInbox(filepath.Join(t.TempDir(), "db"))

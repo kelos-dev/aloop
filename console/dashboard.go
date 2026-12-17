@@ -3,7 +3,9 @@ package console
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"html/template"
 	"io/fs"
@@ -38,7 +40,7 @@ type view struct {
 	Memory                                        aloop.MemorySnapshot
 	Reply                                         *aloop.ChatMessage
 	Draft                                         *chatDraft
-	RequestID, PushPublicKey                      string
+	RequestID, PushPublicKey, ChatScriptVersion   string
 	Location                                      *time.Location
 	Locked, SignedIn, LoginFailed, Remember       bool
 	ReturnTo                                      string
@@ -97,6 +99,12 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 		panic(err)
 	}
 	mux.Handle("GET /assets/{name}", http.StripPrefix("/assets", http.FileServerFS(assets)))
+	chatScript, err := fs.ReadFile(assets, "chat.js")
+	if err != nil {
+		return nil, err
+	}
+	digest := sha256.Sum256(chatScript)
+	chatScriptVersion := hex.EncodeToString(digest[:8])
 	render := func(w http.ResponseWriter, r *http.Request, draft *chatDraft) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -157,6 +165,7 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 				}
 			}
 			if v.Path == "/chat" {
+				v.ChatScriptVersion = chatScriptVersion
 				query := r.URL.Query()
 				err = v.loadChat(inbox, query)
 				v.Setup = cfg.setupMessage(v.Memory, now)
