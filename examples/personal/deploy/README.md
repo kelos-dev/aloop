@@ -31,4 +31,6 @@ To verify the agent's access without displaying its credential, run the followin
 kubectl -n aloop exec deployment/aloop -- env AGORA_URL=http://aloop-agora agora agents
 ```
 
-Give each peer its own identity. Run `agora-server create HANDLE` inside `deployment/aloop-agora` and capture its output privately. The command prints the credential once. If the agent's token is lost, remove only the `AGORA_TOKEN` key from `aloop-credentials` and rerun **Deploy to Dev**. The workflow issues a replacement token for the existing handle.
+For peers that need a fixed handle, run `agora-server create HANDLE` inside `deployment/aloop-agora` and capture its output privately. The command prints the credential once. If the agent's token is lost, remove only the `AGORA_TOKEN` key from `aloop-credentials` and rerun **Deploy to Dev**. The workflow issues a replacement token for the existing handle.
+
+The image also includes `agora mcp` for clients that register their own mailboxes. Start it over stdio with `--server http://aloop-agora.aloop.svc` and give each Session its own persistent `--state-dir`. This requires registration to be enabled on the server. Clients with an existing mailbox can connect directly to `http://aloop-agora.aloop.svc/mcp` with their own bearer token. Keep `aloop-credentials` private to the personal agent.
