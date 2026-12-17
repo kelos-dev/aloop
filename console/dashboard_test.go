@@ -1,16 +1,13 @@
 package console
 
 import (
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/kelos-dev/aloop"
-	"github.com/kelos-dev/aloop/internal/personal"
 )
 
 func TestDashboardViews(t *testing.T) {
@@ -26,19 +23,7 @@ func TestDashboardViews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	notes, err := personal.OpenNotifications(dir, io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = notes.Send(t.Context(), aloop.Call{Key: strings.Repeat("a", 64), Args: map[string]string{"message": "Private <digest>"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, ".pending-test"), []byte("unpublished"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := notes.ImportChat(inbox); err != nil {
+	if err := inbox.PublishNotification("digest", "Private <digest>"); err != nil {
 		t.Fatal(err)
 	}
 	for _, tt := range []struct {
@@ -54,7 +39,7 @@ func TestDashboardViews(t *testing.T) {
 		{"/inbox", "test", "test", 200, "Private &lt;message&gt;", "private-reference"},
 		{"/inbox", "test", "test", 200, "Private meeting", "calendar:private"},
 		{"/inbox?state=deferred", "test", "test", 200, "No signals in this view", "message"},
-		{"/notifications", "test", "test", 200, "Private &lt;digest&gt;", "unpublished"},
+		{"/notifications", "test", "test", 200, "Private &lt;digest&gt;", "private-reference"},
 		{"/assets/dashboard.css", "", "", 200, "@font-face", "private-reference"},
 		{"/unknown", "", "", 404, "404", "Agent overview"},
 	} {

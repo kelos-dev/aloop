@@ -50,7 +50,7 @@ func (d deployments) Run(ctx context.Context, call aloop.Call) (string, error) {
 
 ## Wire and run the agent
 
-The application owns the database and model configuration. Supply an `aloop.Model` for the worker and an `aloop.Triage` function to classify the inbox. For example, pass the `Decide` method of a `backend.Decisions` instance, or use `aloop.PromptTriage(model)` with a JSON-capable model. The bundled command shows how to construct each provider. [Provider wiring](../cmd/aloop/main.go)
+The application owns the database and model configuration. Supply an `aloop.Model` for the worker and an `aloop.Triage` function to classify the inbox. For example, pass the `Decide` method of a `backend.Decisions` instance, or use `aloop.PromptTriage(model)` with a JSON-capable model. The bundled command shows how to construct each provider. [Provider wiring](../examples/personal/main.go)
 
 Open one inbox and register the tools at startup. Pass the sources to the run method. Here the source and the read tool share the same deployment client.
 
@@ -74,6 +74,24 @@ Use `agent.RunOnce(ctx, d)` to collect and process one snapshot. Continuous mode
 Give each occurrence a stable, source-qualified ID. Use `Append` to deliver related entries as a batch or `AppendWithCursor` to commit the batch and its checkpoint atomically. Within a tool spec, each parameter names a required string argument. Set `Effect: true` for a user-visible action, use `Call.Key` as the destination's idempotency key, and return a compact receipt.
 
 For function-based integrations, wrap a collector in `aloop.SignalSourceFunc` or bind a tool handler with `aloop.ToolSpec{Name: "read_logs", Description: "Read deployment logs"}.Bind(readLogs)`.
+
+## Receive messages from other agents
+
+The [sample adapter](../examples/personal/agora/) lives in the personal agent module, which uses Go 1.27.4 or later. In that module, import `github.com/kelos-dev/aloop/examples/personal/agora` and use one mailbox per inbox. Supply the server URL and token from the application entry point. The adapter provides [four messaging tools](../examples/personal/README.md#connect-an-agora-mailbox).
+
+```go
+mailbox, err := agora.New(serverURL, token, &http.Client{Timeout: 45 * time.Second})
+if err != nil {
+    return err
+}
+agent, err := aloop.New(inbox, standingPrompt, location, agora.Triage(inbox, triage), worker, mailbox.Tools()...)
+if err != nil {
+    return err
+}
+return agent.RunOnce(ctx, mailbox)
+```
+
+`agora.Triage` uses the agent's inbox to wake the worker for new messages and scheduled messages that are due. It forwards signals from other sources to the supplied triage function. For continuous delivery, run `mailbox.Listen(ctx, inbox)` in a goroutine alongside `agent.Run(ctx, interval, otherSources...)`. Exclude that mailbox from the polling sources. Cancel the listener and wait for it to return before closing the inbox. [Command wiring](../examples/personal/main.go)
 
 ## Allow reads from chat
 

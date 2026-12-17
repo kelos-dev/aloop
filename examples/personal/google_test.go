@@ -1,4 +1,4 @@
-package console
+package main
 
 import (
 	"fmt"
@@ -12,7 +12,8 @@ import (
 	"testing"
 
 	"github.com/kelos-dev/aloop"
-	"github.com/kelos-dev/aloop/internal/personal"
+	"github.com/kelos-dev/aloop/console"
+	"github.com/kelos-dev/aloop/examples/personal/internal/personal"
 	"golang.org/x/oauth2"
 )
 
@@ -65,8 +66,15 @@ func TestDashboardGoogleConsent(t *testing.T) {
 		return g
 	}
 	connection := open()
-	handler := testConsole(t, inbox, Config{Password: "test", Google: connection})
-	signIn := sessionRequest(handler, "POST", "/login", url.Values{"password": {"test"}}, nil, "")
+	handler, err := console.New(inbox, console.Config{Password: "test", Google: connection})
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := httptest.NewRequest(http.MethodPost, origin+"/login", strings.NewReader("password=test"))
+	login.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	login.Header.Set("Accept", "text/html")
+	signIn := httptest.NewRecorder()
+	handler.ServeHTTP(signIn, login)
 	if signIn.Code != http.StatusSeeOther || len(signIn.Result().Cookies()) != 1 {
 		t.Fatal("expected a dashboard session for Google consent")
 	}

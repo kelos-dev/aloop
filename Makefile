@@ -1,33 +1,46 @@
 REGISTRY ?= ghcr.io/kelos-dev
 VERSION ?= latest
-IMAGE_PLATFORMS ?= linux/$(shell go env GOARCH)
+GOARCH ?= $(shell go env GOARCH)
+IMAGE_PLATFORMS ?= linux/$(GOARCH)
 PUSH ?= false
 
+SAMPLE := examples/personal
 BINARY ?= bin/aloop
 TEST_FLAGS ?=
 comma := ,
 
-.PHONY: build verify test test-e2e image
+.PHONY: build demo build-agora verify test test-e2e image
 
-build: ## Build the aloop executable.
-	CGO_ENABLED=0 go build -o "$(BINARY)" ./cmd/aloop
+build: ## Build the personal agent sample.
+	CGO_ENABLED=0 go -C $(SAMPLE) build -o "$(abspath $(BINARY))" .
+
+demo: ## Process a synthetic email locally without account credentials.
+	go -C $(SAMPLE) run ./demo
+
+build-agora: ## Build the dev server and CLI from the same module as the client.
+	go -C $(SAMPLE) mod download github.com/kelos-dev/agora
+	$(MAKE) -C "$$(go -C $(SAMPLE) list -m -f '{{.Dir}}' github.com/kelos-dev/agora)" build \
+		BINDIR="$(abspath bin)" CLI_BINARY=agora-linux-$(GOARCH) SERVER_BINARY=agora-server-linux-$(GOARCH)
 
 verify: ## Check formatting, module files, and Go diagnostics.
 	@set -e; files=$$(gofmt -l .); if [ -n "$$files" ]; then echo "Run gofmt on:"; echo "$$files"; exit 1; fi
 	go mod tidy -diff
+	go -C $(SAMPLE) mod tidy -diff
 	go vet ./...
+	go -C $(SAMPLE) vet ./...
 
 test: ## Run unit and component tests.
-	go test $(TEST_FLAGS) -skip '^TestE2E' ./...
+	go test $(TEST_FLAGS) ./...
+	go -C $(SAMPLE) test $(TEST_FLAGS) -skip '^TestE2E' ./...
 
 test-e2e: ## Run end-to-end scenarios using local fixtures.
-	go test $(TEST_FLAGS) -count=1 -v -run '^TestE2E' ./cmd/aloop ./internal/personal
+	go -C $(SAMPLE) test $(TEST_FLAGS) -count=1 -v -run '^TestE2E' . ./internal/personal
 
 image: ## Build and load the container image, or publish it with PUSH=true.
 	@set -e; for platform in $(subst $(comma), ,$(IMAGE_PLATFORMS)); do \
 		arch=$${platform#linux/}; \
-		$(MAKE) build GOOS=linux GOARCH=$$arch BINARY=bin/aloop-linux-$$arch; \
+		$(MAKE) build build-agora GOOS=linux GOARCH=$$arch BINARY=bin/aloop-linux-$$arch; \
 	done
 	docker buildx build --platform "$(IMAGE_PLATFORMS)" \
 		$(if $(filter true,$(PUSH)),--push,--load) \
-		-t "$(REGISTRY)/aloop:$(VERSION)" -f cmd/aloop/Dockerfile bin
+		-t "$(REGISTRY)/aloop:$(VERSION)" -f $(SAMPLE)/Dockerfile bin

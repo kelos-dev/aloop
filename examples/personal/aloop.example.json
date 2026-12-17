@@ -1,0 +1,11 @@
+{
+  "prompt": "Notify me about urgent email. Save routine updates and deadlines for one daily digest.",
+  "maildir": "./Maildir",
+  "inbox": "./inbox.db",
+  "notifications": "./notifications",
+  "timezone": "UTC",
+  "daily_at": "09:00",
+  "web_listen": "127.0.0.1:8080",
+  "triage": {"provider": "openai-decisions"},
+  "worker": {"provider": "codex"}
+}
