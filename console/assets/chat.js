@@ -16,7 +16,10 @@ function scrollToMessage(node) {
 
 if (query.has('after')) {
   const anchor = Array.from(transcript.querySelectorAll('article')).find(node => node.dataset.messageId === query.get('after'));
-  if (anchor) scrollToMessage(anchor.nextElementSibling || anchor);
+  if (anchor) {
+    const next = anchor.nextElementSibling;
+    scrollToMessage(next?.matches('article, .unread-divider') ? next : anchor);
+  }
 } else if (divider()) {
   scrollToMessage(divider());
 } else if (!query.has('before')) {
