@@ -3,7 +3,7 @@ const {readFileSync} = require('node:fs');
 const {test} = require('node:test');
 const {runInNewContext} = require('node:vm');
 
-function loadChat({desktop}) {
+function loadChat({desktop, search = '', articles = []}) {
   const composer = new EventTarget();
   composer.form = {submissions: 0, requestSubmit() { this.submissions++; }};
   composer.setAttribute = (name, value) => { composer[name] = value; };
@@ -11,15 +11,22 @@ function loadChat({desktop}) {
   const window = new EventTarget();
   window.matchMedia = () => ({matches: desktop});
   const document = new EventTarget();
+  const transcript = Object.assign(new EventTarget(), {
+    scrollTop: 0,
+    getBoundingClientRect: () => ({top: 100}),
+    querySelector: () => null,
+    querySelectorAll: () => articles
+  });
   const interactions = Object.assign(new EventTarget(), {children: [], querySelector: () => null});
   interactions.append = node => interactions.children.push(node);
   document.querySelector = selector => {
+    if (selector === '#conversation') return transcript;
     if (selector === '#interactions') return interactions;
     if (selector === '#chat-message') return composer;
     if (selector === '#chat-shortcuts') return hint;
     return Object.assign(new EventTarget(), {querySelector: () => null});
   };
-  const context = {document, window, location: {search: ''}, URLSearchParams, requestAnimationFrame() {}};
+  const context = {document, window, location: {search}, URLSearchParams, requestAnimationFrame() {}};
   runInNewContext(readFileSync(__dirname + '/assets/chat.js', 'utf8'), context);
 
   function press(options = {}) {
@@ -29,8 +36,27 @@ function loadChat({desktop}) {
     return event.defaultPrevented;
   }
 
-  return {composer, hint, press, interactions, updateInteractions: context.updateInteractions};
+  return {composer, hint, press, transcript, interactions, updateInteractions: context.updateInteractions};
 }
+
+test('after sending, keep the sent message in view unless a message or unread divider follows', () => {
+  for (const [sibling, top, expected] of [
+    ['#interactions', 0, 800],
+    ['article', 1020, 920],
+    ['.unread-divider', 1020, 920]
+  ]) {
+    const sent = {
+      dataset: {messageId: 'user:one'},
+      getBoundingClientRect: () => ({top: 900}),
+      nextElementSibling: {
+        matches: selectors => selectors.split(/,\s*/).includes(sibling),
+        getBoundingClientRect: () => ({top})
+      }
+    };
+    const {transcript} = loadChat({desktop: false, search: '?after=user%3Aone', articles: [sent]});
+    assert.equal(transcript.scrollTop, expected, sibling);
+  }
+});
 
 test('touch keyboards keep Return for new lines', () => {
   const {composer, hint, press} = loadChat({desktop: false});
