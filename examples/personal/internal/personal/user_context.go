@@ -114,12 +114,12 @@ func (g *Google) recentMail(ctx context.Context, now time.Time) ([]string, error
 	}
 	var summaries []string
 	for _, msg := range page.Messages {
-		summary, err := g.summary(ctx, msg.ID)
+		preview, err := g.preview(ctx, msg.ID, true)
 		if err != nil {
 			return summaries, err
 		}
-		if summary != "" {
-			summaries = append(summaries, summary)
+		if preview != nil {
+			summaries = append(summaries, preview.ID+" "+preview.summary())
 		}
 	}
 	return summaries, nil

@@ -42,7 +42,7 @@ func TestGoogleUserContext(t *testing.T) {
 	})
 	g.Current().calendar = true
 	got := g.UserContext(t.Context()).Data.(googleContext)
-	if got.Account != "me@example.org" || len(got.Mail) != 1 || !strings.Contains(got.Mail[0], "Maya. Subject Indigo. Review Friday") ||
+	if got.Account != "me@example.org" || len(got.Mail) != 1 || !strings.HasPrefix(got.Mail[0], "gmail:me@example.org:one ") || !strings.Contains(got.Mail[0], "Maya. Subject Indigo. Review Friday") ||
 		len(got.Docs) != 1 || got.Docs[0] != "2026-12-15T10:00:00Z Indigo launch plan" ||
 		len(got.Events) != 1 || got.Events[0] != "2026-12-18 Indigo review" {
 		t.Fatalf("unexpected context: %+v", got)

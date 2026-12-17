@@ -3,6 +3,7 @@ package personal
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/emersion/go-message/mail"
 	"github.com/kelos-dev/aloop"
 )
 
@@ -104,12 +106,12 @@ func (g *Google) collectPages(ctx context.Context, inbox aloop.SignalSink, sourc
 			if received {
 				continue
 			}
-			summary, err := g.summary(ctx, msg.ID)
+			preview, err := g.preview(ctx, msg.ID, true)
 			if err != nil {
 				return nil, err
 			}
-			if summary != "" {
-				batch = append(batch, aloop.Entry{ID: entryID, Source: "email", Ref: msg.ID, Summary: summary})
+			if preview != nil {
+				batch = append(batch, aloop.Entry{ID: entryID, Source: "email", Ref: msg.ID, Summary: preview.summary()})
 			}
 		}
 		if page.NextPageToken == "" {
@@ -119,7 +121,17 @@ func (g *Google) collectPages(ctx context.Context, inbox aloop.SignalSink, sourc
 	}
 }
 
-func (g *Google) summary(ctx context.Context, id string) (string, error) {
+type gmailPreview struct {
+	ID      string `json:"id"`
+	Date    string `json:"date"`
+	From    string `json:"from"`
+	To      string `json:"to,omitempty"`
+	Subject string `json:"subject"`
+	Snippet string `json:"snippet,omitempty"`
+	Unread  bool   `json:"unread"`
+}
+
+func (g *Google) preview(ctx context.Context, id string, inboxOnly bool) (*gmailPreview, error) {
 	var msg struct {
 		LabelIDs []string `json:"labelIds"`
 		Snippet  string
@@ -128,41 +140,129 @@ func (g *Google) summary(ctx context.Context, id string) (string, error) {
 		}
 	}
 	err := g.gmailJSON(ctx, "messages/"+url.PathEscape(id), url.Values{
-		"format": {"metadata"}, "metadataHeaders": {"From", "Subject", "Date"}, "fields": {"labelIds,snippet,payload/headers"},
+		"format": {"metadata"}, "metadataHeaders": {"From", "To", "Subject", "Date"}, "fields": {"labelIds,snippet,payload/headers"},
 	}, &msg)
 	if errors.Is(err, googleStatus(http.StatusNotFound)) {
-		return "", nil
+		return nil, nil
 	}
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if !slices.Contains(msg.LabelIDs, "INBOX") {
-		return "", nil
+	if inboxOnly && !slices.Contains(msg.LabelIDs, "INBOX") {
+		return nil, nil
 	}
-	header := make(http.Header)
+	var header mail.Header
 	for _, h := range msg.Payload.Headers {
 		header.Set(h.Name, h.Value)
 	}
-	summary := fmt.Sprintf("Date %s. From %s. Subject %s. %s", snippet(header.Get("Date"), 64), snippet(header.Get("From"), 100), snippet(header.Get("Subject"), 160), snippet(msg.Snippet, 200))
-	return summary, nil
+	from, _ := header.Text("From")
+	to, _ := header.Text("To")
+	subject, _ := header.Subject()
+	return &gmailPreview{
+		ID: "gmail:" + g.email + ":" + id, Date: snippet(header.Get("Date"), 64),
+		From: snippet(from, 100), To: snippet(to, 160),
+		Subject: snippet(subject, 160), Snippet: snippet(msg.Snippet, 200),
+		Unread: slices.Contains(msg.LabelIDs, "UNREAD"),
+	}, nil
 }
 
-func (g *Google) readGmail(ctx context.Context, c aloop.Call) (string, error) {
-	if c.Entry.ID != "gmail:"+g.email+":"+c.Entry.Ref {
-		return "", aloop.ToolError("this message belongs to a different Gmail account")
+func (msg gmailPreview) summary() string {
+	return fmt.Sprintf("Date %s. From %s. Subject %s. %s", msg.Date, msg.From, msg.Subject, msg.Snippet)
+}
+
+func (g *GoogleConnection) listGmail(ctx context.Context, c aloop.Call) (string, error) {
+	account := g.Current()
+	if account == nil {
+		return "", aloop.ToolError("Connect Google in Chat to read Gmail.")
 	}
-	var msg struct{ Raw string }
-	err := g.gmailJSON(ctx, "messages/"+url.PathEscape(c.Entry.Ref), url.Values{"format": {"raw"}, "fields": {"raw"}}, &msg)
-	if errors.Is(err, googleStatus(http.StatusNotFound)) {
-		return "", aloop.ToolError("referenced Gmail message is no longer available")
+	term := c.Args["query"]
+	query := url.Values{"fields": {"messages/id,nextPageToken"}}
+	inboxOnly := term == "" || term == "in:inbox"
+	if inboxOnly {
+		term = "in:inbox"
+		query.Set("labelIds", "INBOX")
+	} else {
+		query.Set("q", term)
+		for _, word := range strings.Fields(strings.ToLower(term)) {
+			if word == "in:anywhere" || word == "in:spam" || word == "in:trash" {
+				query.Set("includeSpamTrash", "true")
+			}
+		}
 	}
+	if token := c.Args["page_token"]; token != "" {
+		query.Set("pageToken", token)
+	}
+	const limit = 10
+	messages := make([]gmailPreview, 0, limit)
+	for {
+		query.Set("maxResults", strconv.Itoa(limit-len(messages)))
+		var page gmailPage
+		if err := account.gmailJSON(ctx, "messages", query, &page); err != nil {
+			if errors.Is(err, googleStatus(http.StatusBadRequest)) {
+				return "", aloop.ToolError("Gmail rejected the search or page token. Try a fresh search.")
+			}
+			return "", gmailLookupError(err)
+		}
+		for _, item := range page.Messages {
+			msg, err := account.preview(ctx, item.ID, inboxOnly)
+			if err != nil {
+				return "", gmailLookupError(err)
+			}
+			if msg != nil {
+				messages = append(messages, *msg)
+			}
+		}
+		if page.NextPageToken == "" || len(messages) >= limit {
+			data, err := json.Marshal(map[string]any{"messages": messages, "query": term, "nextPageToken": page.NextPageToken})
+			return string(data), err
+		}
+		query.Set("pageToken", page.NextPageToken)
+	}
+}
+
+func (g *GoogleConnection) readGmailMessage(ctx context.Context, c aloop.Call) (string, error) {
+	account := g.Current()
+	if account == nil {
+		return "", aloop.ToolError("Connect Google in Chat to read Gmail.")
+	}
+	id, ok := strings.CutPrefix(c.Args["id"], "gmail:"+account.email+":")
+	if !ok || !googleResourceID.MatchString(id) {
+		return "", aloop.ToolError("Supply the full Gmail message ID from the connected account's results.")
+	}
+	offset, err := strconv.ParseUint(c.Args["offset"], 10, 30)
 	if err != nil {
-		return "", err
+		return "", aloop.ToolError("Supply offset 0 or the byte offset returned by the previous read.")
+	}
+	return account.readGmail(ctx, id, int(offset))
+}
+
+func gmailLookupError(err error) error {
+	switch err {
+	case googleStatus(http.StatusForbidden), googleStatus(http.StatusUnauthorized):
+		return aloop.ToolError("Gmail denied access. Check that the Gmail API is enabled and reconnect Google.")
+	case googleStatus(http.StatusNotFound), googleStatus(http.StatusBadRequest):
+		return aloop.ToolError("This Gmail message is unavailable. Check the message ID.")
+	}
+	return err
+}
+
+func (g *Google) readGmail(ctx context.Context, id string, offset int) (string, error) {
+	var msg struct{ Raw string }
+	err := g.gmailJSON(ctx, "messages/"+url.PathEscape(id), url.Values{"format": {"raw"}, "fields": {"raw"}}, &msg)
+	if err != nil {
+		return "", gmailLookupError(err)
 	}
 	reader := base64.NewDecoder(base64.RawURLEncoding, strings.NewReader(strings.TrimRight(msg.Raw, "=")))
-	message, err := parseMail(reader)
+	message, err := parseMail(reader, offset)
 	if err != nil {
-		return "", err
+		return "", aloop.ToolError("Could not decode this Gmail message.")
 	}
-	return message.text(), nil
+	if offset > 0 && message.body == "" {
+		return "", aloop.ToolError("This offset is past the end of the message.")
+	}
+	body := message.text()
+	if message.nextOffset != 0 {
+		body += fmt.Sprintf("\n[Message continues. Use read_gmail_message with id gmail:%s:%s and offset %d.]", g.email, id, message.nextOffset)
+	}
+	return body, nil
 }

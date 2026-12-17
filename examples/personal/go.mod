@@ -6,6 +6,7 @@ require (
 	github.com/emersion/go-message v0.18.2
 	github.com/kelos-dev/agora v0.0.0-20261217154237-b90bf38a6892
 	github.com/kelos-dev/aloop v0.0.0-20261217014941-4c742cd3c8aa
+	golang.org/x/net v0.57.0
 	golang.org/x/oauth2 v0.36.0
 )
 

@@ -103,6 +103,14 @@ aloop stores the offline grant in a mode-0600 file beside the inbox database on 
 
 Your configured model providers receive signal summaries and any content fetched during a run. Inbox cursors survive restarts. The first grant records the current Gmail mailbox position. Subsequent mail provides short signals to triage. The worker can fetch a body with `read_email`. If Gmail expires a cursor, aloop checks inbox messages received since the saved position.
 
+### Gmail
+
+In Chat, ask “Show my ten latest inbox messages” or “Find the travel confirmation Maya sent last year and tell me the departure time.” Chat can read messages that predate the Google connection or never triggered a notification. These lookups leave Gmail’s read status and aloop’s signal cursor unchanged.
+
+- `list_recent_gmail` lists up to ten inbox messages in Gmail order. `search_gmail` accepts Gmail queries such as `from:maya@example.org subject:travel`, `is:unread` or `in:sent`. Search includes archived mail. Use `in:anywhere` to include spam and trash.
+- `search_gmail_page` takes the listing’s `query` and `nextPageToken` as `query` and `page_token` to fetch more results.
+- `read_gmail_message` takes the account-specific `id` from a result or recent Gmail sample and a string `offset` starting at `"0"`. It returns up to 16 KiB of body text and gives the next offset for longer messages. It prefers plain text and extracts text and links from HTML when needed. Attachments are excluded.
+
 ### User context
 
 With Google connected, aloop samples recent activity for initial learning, each chat turn and each inbox snapshot that needs triage. For example, if a project name appears in a message, a document title and a meeting, aloop can use those connections to understand a question like “What should I prepare for Friday?” Idle polls skip these extra reads.
@@ -153,7 +161,7 @@ Dev has Web Push configured. For your own deployment, set `web_push_contact` to 
 
 Open **Chat** in the private dashboard to ask aloop a question. Notifications appear alongside your messages. Type a follow-up directly in the chat composer. For example, after a deadline alert you can ask “What exactly did Maya say?” and aloop can fetch the original from Gmail or Maildir. The configured worker receives the conversation context and any source content it reads.
 
-User messages go directly to the same worker that handles signals. Messages and pending replies survive restarts. Chat can answer from the conversation and read linked emails, including emails whose signals have already been handled. Mailbox-wide search and sending mail are outside its tool set.
+User messages go directly to the same worker that handles signals. Messages and pending replies survive restarts. Chat can search [Gmail](#gmail) and read linked Gmail or Maildir messages, including emails whose signals have already been handled. It cannot send mail.
 
 Chat opens at the **New messages** divider above the first unread reply or notification. When the end of a message comes into view in the active chat tab, aloop saves that read position for all your devices. Use **Later messages** to page through a backlog. The latest page updates automatically and offers **Jump to new messages** if a message arrives while you’re reading further up. Sending a question takes you to the conversation at that turn.
 
