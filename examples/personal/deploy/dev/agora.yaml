@@ -42,6 +42,13 @@ spec:
               value: "0.0.0.0:8080"
             - name: AGORA_DATA
               value: /data/agora.db
+            - name: AGORA_REGISTRATION
+              value: token
+            - name: AGORA_ENROLLMENT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: agora-enrollment
+                  key: token
           ports:
             - name: http
               containerPort: 8080

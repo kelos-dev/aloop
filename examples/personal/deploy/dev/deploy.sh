@@ -24,6 +24,7 @@ if [[ $namespace == aloop ]]; then
 fi
 
 kustomize edit set namespace "$namespace"
+bash prepare-enrollment.sh "$namespace" "${KELOS_NAMESPACE:-$namespace}"
 kubectl -n "$namespace" apply -k . -l app.kubernetes.io/name=aloop-agora
 kubectl -n "$namespace" rollout status deployment/aloop-agora --timeout=5m
 bash prepare-credentials.sh "$namespace"
