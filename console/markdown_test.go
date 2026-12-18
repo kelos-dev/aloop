@@ -9,6 +9,8 @@ func TestMessageMarkdown(t *testing.T) {
 	const dest = "https://example.org/docs?a=1&b=2#setup"
 	const anchor = `<a rel="noreferrer" href="https://example.org/docs?a=1&amp;b=2#setup">https://example.org/docs?a=1&amp;b=2#setup</a>`
 	for _, tc := range []struct{ input, want string }{
+		{"• 11:30~12:30 점심\n• 12:30~14:30 미팅", "• 11:30~12:30 점심<br>\n• 12:30~14:30 미팅"},
+		{"~text~ and ~~text~~", "~text~ and <del>text</del>"},
 		{"See " + dest + ".", "See " + anchor + "."},
 		{"[**guide**](" + dest + ")", "<strong>guide</strong> (" + anchor + ")"},
 		{"[" + dest + "](" + dest + ")", "<p>" + anchor + "</p>"},

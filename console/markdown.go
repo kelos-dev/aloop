@@ -8,13 +8,17 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/renderer"
 	"github.com/yuin/goldmark/renderer/html"
+	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 )
 
 var messageMarkdown = goldmark.New(
 	goldmark.WithExtensions(extension.GFM),
+	// Handle time ranges before Goldmark's strikethrough parser (priority 500).
+	goldmark.WithParserOptions(parser.WithInlineParsers(util.Prioritized(literalTilde{}, 499))),
 	goldmark.WithRendererOptions(html.WithHardWraps(), renderer.WithNodeRenderers(util.Prioritized(messageRenderer{}, 100))),
 )
 
@@ -25,6 +29,19 @@ func renderMarkdown(text string) (template.HTML, error) {
 	}
 	// Only the renderer supplies markup. Message HTML stays escaped.
 	return template.HTML(body.String()), nil
+}
+
+type literalTilde struct{}
+
+func (literalTilde) Trigger() []byte { return []byte{'~'} }
+
+func (literalTilde) Parse(_ ast.Node, block text.Reader, _ parser.Context) ast.Node {
+	line, segment := block.PeekLine()
+	if bytes.HasPrefix(line, []byte("~~")) {
+		return nil
+	}
+	block.Advance(1)
+	return ast.NewTextSegment(segment.WithStop(segment.Start + 1))
 }
 
 type messageRenderer struct{}
