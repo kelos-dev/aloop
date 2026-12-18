@@ -220,6 +220,41 @@ func TestE2EGmailSignalReadsLinkedDoc(t *testing.T) {
 
 }
 
+func TestGmailEmptyInboxHistoryAdvancesCursor(t *testing.T) {
+	inbox, err := aloop.OpenInbox(filepath.Join(t.TempDir(), "inbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbox.Close()
+	const source = "gmail:me@example.org"
+	if err := inbox.AppendWithCursor(source, "10/1700000000"); err != nil {
+		t.Fatal(err)
+	}
+	g := testGoogle(t, false, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/gmail/v1/users/me/profile":
+			fmt.Fprint(w, `{"emailAddress":"me@example.org","historyId":"14"}`)
+		case "/gmail/v1/users/me/history":
+			if !strings.Contains(r.URL.Query().Get("fields"), "historyId") {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			fmt.Fprint(w, `{"historyId":"14"}`)
+		default:
+			t.Fatalf("unexpected request %s", r.URL.Path)
+		}
+	})
+	if err := g.Collect(t.Context(), inbox); err != nil {
+		t.Fatal(err)
+	}
+	if cursor, err := inbox.Cursor(source); err != nil || !strings.HasPrefix(cursor, "14/") {
+		t.Fatalf("cursor=%q err=%v", cursor, err)
+	}
+	if status, err := inbox.Status(); err != nil || status.Received != 0 {
+		t.Fatalf("status=%+v err=%v", status, err)
+	}
+}
+
 func TestGmailExpiredHistoryRetry(t *testing.T) {
 	inbox, err := aloop.OpenInbox(filepath.Join(t.TempDir(), "inbox"))
 	if err != nil {

@@ -65,7 +65,8 @@ func (g *Google) Collect(ctx context.Context, inbox aloop.SignalSink) error {
 	if cursor != "" {
 		batch, err = g.collectPages(ctx, inbox, source, "history", url.Values{
 			"startHistoryId": {history}, "historyTypes": {"messageAdded"}, "labelId": {"INBOX"},
-			"fields": {"history/messagesAdded/message/id,nextPageToken"},
+			// Request historyId so Gmail returns JSON even when no inbox additions match.
+			"fields": {"history/messagesAdded/message/id,nextPageToken,historyId"},
 		})
 		if errors.Is(err, googleStatus(http.StatusNotFound)) {
 			batch, err = g.collectPages(ctx, inbox, source, "messages", url.Values{
