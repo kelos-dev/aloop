@@ -14,9 +14,32 @@ If any entry receives **Run**, the worker gets the entire snapshot and the triag
 
 One worker runs at a time. It can use tools across up to 32 model steps before marking entries in its snapshot done or deferred. Deferring an entry again without a new time preserves a wake time that was outstanding at the start of the run.
 
+## Scheduled chat notifications
+
+The personal agent enables [chat schedules](../examples/personal/README.md#scheduled-notifications). To enable them in your own agent, register a `notify` effect with a single `message` parameter, then call `agent, err = agent.WithChatSchedules()`. Use `inbox.ActiveSchedules()` to inspect upcoming notifications.
+
+Chat receives the active `schedules` and the agent's `time_zone`. A model can include `schedule_changes` with its answer to an explicit request. For example, a weekly summary starting on Monday, January 4, 2027 could use this response.
+
+```json
+{
+  "answer": "I’ll send a calendar summary every Monday at 9 AM Seoul time.",
+  "schedule_changes": [
+    {"op":"add","task":"Summarize today's calendar","at":"2027-01-04T09:00","repeat":"weekly"}
+  ]
+}
+```
+
+Use `once`, `daily`, `weekdays` or `weekly` for `repeat`. Set `at` to the first future occurrence in the agent’s local time zone, with minute precision. An update supplies `"op":"update"`, the schedule ID and all replacement fields. A cancellation supplies only `op` and `id`, for example `{"op":"remove","id":"1"}`. A single transaction saves all changes and the chat acknowledgment.
+
+The reserved ID `digest` manages the inbox digest. Supply `id`, `at` and `repeat` when adding or updating it. For example, `{"op":"update","id":"digest","at":"2027-01-04T18:00","repeat":"weekdays"}` moves it to weekday evenings. Use preferences to specify digest content. To start an inbox with a daily digest, call `inbox.SeedDailyDigest(time.Now().In(location), "09:00")`. This only initializes an inbox with no schedule history.
+
+Each `RunOnce` checks schedules after the queued chat turn and before inbox triage. A due digest appends a fixed schedule signal so the worker can process it alongside pending and deferred mail. Triage and the standing prompt govern that work.
+
+Other due requests run independently of triage. The worker receives the saved task, current context, preferences and read-only `ChatLookup` tools. The host sends its answer through `notify` with a stable key per occurrence. If the worker exhausts its lookups or tries to change settings, the host sends a failure notice and advances the schedule. Model, storage and delivery errors leave the occurrence due for retry. If a restart interrupts processing after the receipt is saved, the agent advances the schedule without repeating the notification.
+
 ## What survives a restart
 
-The bbolt inbox stores pending summaries and references, source cursors, received IDs and effect receipts. It also retains chat messages, the shared chat read position, notifications and saved preferences. When a notification or chat answer includes a source entry, its ID, reference and summary remain in the transcript after the entry is handled. Original records stay in their source systems. Content quoted in a notification or chat answer persists in the transcript.
+The bbolt inbox stores pending summaries and references, source cursors, received IDs and effect receipts. It also retains chat messages, the shared chat read position, notifications and saved preferences. Active schedules store the task text, next local time and recurrence until cancellation or completion. When a notification or chat answer includes a source entry, its ID, reference and summary remain in the transcript after the entry is handled. Original records stay in their source systems. Content quoted in a notification or chat answer persists in the transcript.
 
 Agents using [persistent memory](memory.md) also store a bounded set of learned facts, the learning setting, initial review status and a context fingerprint for each profile. Learning is best effort. If the process stops after saving an answer or settling a batch, aloop does not replay the turn to recover missed facts.
 

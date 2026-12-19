@@ -181,13 +181,6 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 			return fmt.Errorf("configure Agora with agora_url and AGORA_TOKEN: %w", err)
 		}
 	}
-	var at time.Time
-	if hasMail || cfg.DailyAt != "" {
-		at, err = time.Parse("15:04", cfg.DailyAt)
-		if err != nil {
-			return err
-		}
-	}
 	worker, err := makeModel(cfg.Worker)
 	if err != nil {
 		return err
@@ -241,6 +234,15 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 	if err != nil {
 		return err
 	}
+	agent, err = agent.WithChatSchedules()
+	if err != nil {
+		return err
+	}
+	if cfg.DailyAt != "" {
+		if err := inbox.SeedDailyDigest(time.Now().In(zone), cfg.DailyAt); err != nil {
+			return err
+		}
+	}
 	agent = agent.WithMemory(google.MemoryScope)
 	var sources []aloop.SignalSource
 	if google != nil {
@@ -250,16 +252,10 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 		}
 		sources = append(sources, google)
 	}
-	if cfg.DailyAt != "" {
+	if m != nil {
 		sources = append(sources, aloop.SignalSourceFunc(func(ctx context.Context, sink aloop.SignalSink) error {
-			var mail []aloop.Entry
-			var err error
-			if m != nil {
-				mail, err = m.Collect(ctx, sink)
-			}
-			// Deliver local mail and its digest timer in the same snapshot.
-			batch := append(mail, personal.Daily(time.Now().In(zone), at.Hour(), at.Minute())...)
-			return errors.Join(err, sink.Append(batch...))
+			mail, err := m.Collect(ctx, sink)
+			return errors.Join(err, sink.Append(mail...))
 		}))
 	}
 	if once {
@@ -281,7 +277,7 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 				return err
 			}
 		}
-		web := console.Config{Location: zone, DailyAt: cfg.DailyAt, Password: password, BrowserPush: push, Memory: agent.MemorySnapshot}
+		web := console.Config{Location: zone, ChatSchedules: true, Password: password, BrowserPush: push, Memory: agent.MemorySnapshot}
 		if google != nil {
 			web.Google = google
 			web.RetryInitialLearning = func() error { return google.QueueInitialLearning(inbox) }

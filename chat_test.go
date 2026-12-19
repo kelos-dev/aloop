@@ -326,7 +326,7 @@ func TestChatReadPosition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := inbox.answerChat(q, "Answer", nil, nil, ""); err != nil {
+	if err := inbox.answerChat(q, chatReply{Answer: "Answer"}, nil, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	for _, key := range []string{"a", "b", "c", "d"} {

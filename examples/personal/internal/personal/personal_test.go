@@ -48,22 +48,21 @@ func TestE2EDeadlineChangeAndDigest(t *testing.T) {
 	}
 	defer inbox.Close()
 	ctx := t.Context()
-	collect := func(extra ...aloop.Entry) {
+	collect := func() {
 		t.Helper()
 		entries, err := mailbox.Collect(ctx, inbox)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err = inbox.Append(append(entries, extra...)...); err != nil {
+		if err = inbox.Append(entries...); err != nil {
 			t.Fatal(err)
 		}
 	}
-	clock := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
-	daily := Daily(clock, 9, 0)
-	if len(daily) != 1 || len(Daily(clock.Add(-time.Minute), 9, 0)) != 0 {
-		t.Fatal("daily signal fired at wrong time")
+	if err := inbox.SeedDailyDigest(time.Now().UTC(), "00:00"); err != nil {
+		t.Fatal(err)
 	}
-	collect(daily...)
+	var digestID string
+	collect()
 	tasks, updates := expenseReportFixture(t, "2026-11-27", "2026-11-30")
 	dir := t.TempDir()
 	var output bytes.Buffer
@@ -84,11 +83,14 @@ func TestE2EDeadlineChangeAndDigest(t *testing.T) {
 				t.Fatalf("initial batch %+v", batch)
 			}
 			for _, e := range batch {
+				if e.Source == "schedule" {
+					digestID = e.ID
+				}
 				if e.ID == mailID && !strings.Contains(e.Summary, "2026-11-26T08:45:00-05:00") {
 					t.Fatal("missing message date in summary")
 				}
 			}
-			return json.Marshal(aloop.Plan{Run: []string{daily[0].ID}, Defer: []aloop.Deferral{{ID: mailID}}})
+			return json.Marshal(aloop.Plan{Run: []string{digestID}, Defer: []aloop.Deferral{{ID: mailID}}})
 		}
 		if len(batch) != 1 || batch[0].ID != "email:later@example.org" {
 			t.Fatalf("follow-up batch %+v", batch)
@@ -128,7 +130,7 @@ func TestE2EDeadlineChangeAndDigest(t *testing.T) {
 			}
 			return tool("update_due", mailID, map[string]string{"id": "T17", "date": "2026-11-30"})
 		case 4:
-			return tool("list_tasks", daily[0].ID, nil)
+			return tool("list_tasks", digestID, nil)
 		case 5:
 			var observations []struct{ Result string }
 			if err := json.Unmarshal(history, &observations); err != nil {
@@ -141,9 +143,9 @@ func TestE2EDeadlineChangeAndDigest(t *testing.T) {
 			if err := json.Unmarshal([]byte(observations[3].Result), &current); err != nil || len(current) != 1 {
 				t.Fatal("missing updated task")
 			}
-			return tool("notify", daily[0].ID, map[string]string{"message": current[0].Content + " due " + current[0].Due.Date})
+			return tool("notify", digestID, map[string]string{"message": current[0].Content + " due " + current[0].Due.Date})
 		case 6:
-			return json.Marshal(map[string]any{"done": []string{mailID, daily[0].ID}})
+			return json.Marshal(map[string]any{"done": []string{mailID, digestID}})
 		default:
 			t.Fatal("unexpected worker call")
 			return nil, nil
@@ -153,11 +155,15 @@ func TestE2EDeadlineChangeAndDigest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	agent, err = agent.WithChatSchedules()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err = agent.RunOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
 	putMail("3", "due@example.org", "Monday is fine instead.")
-	collect(daily...)
+	collect()
 	if err = agent.RunOnce(ctx); err != nil {
 		t.Fatal(err)
 	}

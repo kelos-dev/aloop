@@ -206,3 +206,17 @@ func TestInitialLearningProgress(t *testing.T) {
 		t.Fatal("missing saved result on Memory")
 	}
 }
+
+func TestChatScheduleLink(t *testing.T) {
+	inbox, err := aloop.OpenInbox(filepath.Join(t.TempDir(), "inbox.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbox.Close()
+	handler := testConsole(t, inbox, Config{Password: "test", ChatSchedules: true, DailyAt: "09:00"})
+	page := httptest.NewRecorder()
+	handler.ServeHTTP(page, httptest.NewRequest(http.MethodGet, "/", nil))
+	if !strings.Contains(page.Body.String(), `href="/chat#compose"`) || strings.Contains(page.Body.String(), "Daily digest") {
+		t.Fatal("expected schedule management in chat without a fixed digest time")
+	}
+}

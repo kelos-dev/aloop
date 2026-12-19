@@ -42,6 +42,8 @@ type Agent struct {
 	tools       map[string]Tool
 	specs       map[string]ToolSpec
 	chatReads   map[string]chatToolSpec
+
+	scheduledLookups map[string]chatToolSpec
 }
 
 func New(inbox *Inbox, prompt string, location *time.Location, triage Triage, worker Model, tools ...Tool) (*Agent, error) {
@@ -174,14 +176,16 @@ func complete(ctx context.Context, model Model, prompt string, input map[string]
 }
 
 // RunOnce polls sources, runs any queued initial review, answers the oldest
-// queued chat turn and processes one snapshot. It reports errors from all phases.
+// queued chat turn, delivers due chat schedules and processes one snapshot.
+// It reports errors from all phases.
 func (a *Agent) RunOnce(ctx context.Context, sources ...SignalSource) error {
 	a.inbox.runMu.Lock()
 	defer a.inbox.runMu.Unlock()
 	sourceErr := collect(ctx, a.inbox, sources)
 	initialErr := a.runInitialLearning(ctx)
 	chatErr := a.runChat(ctx)
-	return errors.Join(sourceErr, initialErr, chatErr, a.runSignals(ctx))
+	scheduleErr := a.runSchedules(ctx)
+	return errors.Join(sourceErr, initialErr, chatErr, scheduleErr, a.runSignals(ctx))
 }
 
 func (a *Agent) runSignals(ctx context.Context) error {

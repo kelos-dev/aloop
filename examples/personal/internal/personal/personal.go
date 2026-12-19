@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/kelos-dev/aloop"
 )
@@ -171,12 +170,4 @@ func Tools(m MailSources, t *Tasks, n *Notifications) []aloop.Tool {
 		aloop.ToolSpec{Name: "create_task", Description: "Create a new task in Todoist", Parameters: []string{"title"}, Effect: true}.Bind(t.Create),
 		aloop.ToolSpec{Name: "update_due", Description: "Change an existing Todoist task's due date (YYYY-MM-DD)", Parameters: []string{"id", "date"}, Effect: true}.Bind(t.Update),
 	}...)
-}
-
-func Daily(now time.Time, hour, minute int) []aloop.Entry {
-	if now.Hour()*60+now.Minute() < hour*60+minute {
-		return nil
-	}
-	day := now.Format(time.DateOnly)
-	return []aloop.Entry{{ID: "daily:" + day, Source: "schedule", Ref: day, Summary: "Daily digest due for " + day}}
 }
