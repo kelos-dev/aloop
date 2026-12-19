@@ -36,7 +36,7 @@ type view struct {
 	Signals                                       []aloop.PendingSignal
 	Messages                                      []aloop.Notification
 	Preferences                                   []aloop.Preference
-	MemoryConfigured                              bool
+	MemoryConfigured, ChatSchedules               bool
 	Memory                                        aloop.MemorySnapshot
 	Reply                                         *aloop.ChatMessage
 	Draft                                         *chatDraft
@@ -58,7 +58,9 @@ type Config struct {
 	Location *time.Location
 	// Password enables private views. An empty password enables only the public overview.
 	Password string
-	// DailyAt displays an optional local digest time.
+	// ChatSchedules links to the chat composer for schedule management.
+	ChatSchedules bool
+	// DailyAt displays a fixed local digest time for agents without chat schedules.
 	DailyAt     string
 	Google      GoogleConnection
 	BrowserPush *BrowserPush
@@ -111,8 +113,8 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; worker-src 'self'; manifest-src 'self'; connect-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'")
 		now := time.Now().In(cfg.Location)
 		v := view{
-			MemoryConfigured: cfg.Memory != nil,
-			Path:             r.URL.Path, Draft: draft, Date: now.Format("Mon, 02 Jan 2006"), Time: now.Format("15:04:05 MST"),
+			MemoryConfigured: cfg.Memory != nil, ChatSchedules: cfg.ChatSchedules && cfg.Password != "",
+			Path: r.URL.Path, Draft: draft, Date: now.Format("Mon, 02 Jan 2006"), Time: now.Format("15:04:05 MST"),
 			Daily: cfg.DailyAt, Zone: cfg.Location.String(), Location: cfg.Location, PrivateEnabled: cfg.Password != "",
 		}
 		code := http.StatusOK
@@ -241,7 +243,7 @@ func (v *view) summarize(s aloop.InboxStatus, filter string) {
 			v.Signals = append(v.Signals, signal)
 		}
 	}
-	v.Sources = []group{{"Email", "mail", sources["email"]}, {"Google Calendar", "calendar", sources["google_calendar"]}, {"Daily schedule", "calendar", sources["schedule"]}}
+	v.Sources = []group{{"Email", "mail", sources["email"]}, {"Google Calendar", "calendar", sources["google_calendar"]}, {"Schedule", "calendar", sources["schedule"]}}
 	v.Sources = slices.DeleteFunc(v.Sources, func(g group) bool { return g.Count == 0 })
 	if other := v.Pending - sources["email"] - sources["google_calendar"] - sources["schedule"]; other > 0 {
 		v.Sources = append(v.Sources, group{"Other signals", "signal", other})

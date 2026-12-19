@@ -22,7 +22,7 @@ After two polls: 1 received, 0 pending, 1 notification sent.
 
 | File | What to change |
 | --- | --- |
-| [aloop.example.json](aloop.example.json) | Set the standing prompt, schedule, model providers and local paths. |
+| [aloop.example.json](aloop.example.json) | Set the standing prompt, time zone, model providers and local paths. |
 | [main.go](main.go) | Connect services, register tools and signal sources, and start the worker and console. |
 | [internal/personal/mail.go](internal/personal/mail.go) | See how a source turns a record into a short summary and stable reference. |
 | [internal/personal/personal.go](internal/personal/personal.go) | Choose which tools the worker and chat can use. |
@@ -51,7 +51,7 @@ go run .
 
 The app writes notifications to stdout and `./notifications/`. Edit `aloop.json` to set your time zone, Maildir path and prompt. Set `ALOOP_WEB_PASSWORD` before starting the app to enable private chat at `http://127.0.0.1:8080`. Set `TODOIST_API_TOKEN` to let the worker list, create and update tasks.
 
-The `-once` command collects available signals and runs one snapshot, including any selected tool actions. Without that flag the agent keeps running. The poll interval defaults to 30 seconds. On the first poll at or after the configured local time, the scheduler emits that day's digest signal. Its stable date key prevents duplicates across restarts. Both models receive the current time in the configured time zone.
+The `-once` command collects available signals and runs one snapshot, including any selected tool actions. Without that flag the agent keeps running. The poll interval defaults to 30 seconds. Manage the inbox digest and [scheduled notifications](#scheduled-notifications) in Chat. Both models receive the current time in the configured time zone.
 
 ## Connect an Agora mailbox
 
@@ -168,6 +168,25 @@ Chat opens at the **New messages** divider above the first unread reply or notif
 To set a standing preference, say “From now on, notify me immediately about Maya’s email.” Open **Agent preferences** in the sidebar to see the active rules. Ask “Forget the rule about Maya” to remove one. aloop stores each change with its chat acknowledgment in the inbox database. Chat receives the active rules on each turn. Inbox triage and the worker share the same rules for each batch, including after a restart.
 
 A notification keeps the entry that triggered it, including its source reference. A digest can cite multiple email entries through the worker's `email_sources` field. Existing notifications are imported on first startup. An earlier email notification can recover its source from its effect receipt; an earlier timer-only digest has only its saved text.
+
+### Scheduled notifications
+
+Use **Chat** to manage the inbox digest, one-time reminders and recurring summaries. Try these requests.
+
+- “Move my daily digest to 8 AM.”
+- “Cancel my inbox digest.”
+- “Start the inbox digest again on Mondays at 9 AM.”
+- “Remind me tomorrow at 2 PM to call Maya.”
+- “Every weekday at 6 PM, summarize today's email and tomorrow's meetings.”
+- “What notifications have I scheduled?”
+- “Move my weekday summary to 5 PM.”
+- “Cancel the reminder to call Maya.”
+
+Times follow the configured time zone. Chat schedules are stored in the inbox database and survive restarts. The agent checks them on each run, normally within one polling interval. After downtime, it sends one catch-up notification per overdue schedule and resumes the regular cadence. The optional `daily_at` value sets the initial digest time only for an inbox with no schedule history. You can omit it and ask in Chat to start a digest. Changes in Chat take precedence across restarts, including cancellation.
+
+The inbox digest triggers triage with pending and deferred mail. Ask in Chat to save preferences about what the digest should include.
+
+Other scheduled summaries can look up current Gmail, Google Docs and Calendar information with the connected account. They can only notify you. They cannot send a message to someone else, edit a task or change a schedule. Results appear in Chat and Notifications and use the same [browser notifications](#browser-notifications) as other alerts.
 
 ## Memory
 

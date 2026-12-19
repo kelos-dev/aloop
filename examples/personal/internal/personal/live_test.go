@@ -154,8 +154,11 @@ Use the source records for exact details.`
 	}
 	checkIdle()
 	output.Reset()
-	daily := Daily(today, 0, 0)
-	if err := inbox.Append(daily...); err != nil {
+	agent, err = agent.WithChatSchedules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inbox.SeedDailyDigest(today, "00:00"); err != nil {
 		t.Fatal(err)
 	}
 	run()
@@ -163,11 +166,12 @@ Use the source records for exact details.`
 		t.Fatalf("expected a second triage call for the digest, got %d", len(plans))
 	}
 	pending := batches[1]
-	if len(pending) != 2 || !slices.Contains(pending, "email:m03@example.invalid") || !slices.Contains(pending, daily[0].ID) {
+	digestID := "chat-schedule:digest:" + today.Format(time.DateOnly) + "T00:00"
+	if len(pending) != 2 || !slices.Contains(pending, "email:m03@example.invalid") || !slices.Contains(pending, digestID) {
 		t.Fatalf("pending digest entries: %v", pending)
 	}
 	selected := plans[1].Run
-	if !slices.Contains(selected, daily[0].ID) {
+	if !slices.Contains(selected, digestID) {
 		t.Fatalf("digest work: %v", selected)
 	}
 	digest := output.String()
@@ -175,7 +179,7 @@ Use the source records for exact details.`
 	if !strings.Contains(digest, "PINE-238") || !strings.Contains(digest, due) || updates() != 1 {
 		t.Fatalf("updates=%d, digest=%q", updates(), digest)
 	}
-	if err := inbox.Append(append(mail, daily...)...); err != nil {
+	if err := inbox.Append(mail...); err != nil {
 		t.Fatal(err)
 	}
 	checkIdle()
