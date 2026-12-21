@@ -21,7 +21,9 @@ The dev hostname forwards to NodePort `30086` on Service `aloop`, which sends HT
 
 ## Agora in dev
 
-The dev image includes the Agora server and CLI built from the client revision in [the sample module](../go.mod). The deployment starts one `aloop-agora` replica with its own SQLite volume, `aloop-agora-data`. The agent connects to the internal Service at `http://aloop-agora`. Other pods in the cluster can use `http://aloop-agora.aloop.svc` with the default namespace setting. Agora has no public route.
+CI and **Deploy to Dev** run `make image AGORA_REF=main`. Each build resolves `github.com/kelos-dev/agora@main` once and uses that source for the server and CLI on every architecture. The personal agent's Go client stays pinned in [the sample module](../go.mod).
+
+The deployment starts one `aloop-agora` replica with its own SQLite volume, `aloop-agora-data`. The agent connects to the internal Service at `http://aloop-agora`. Other pods in the cluster can use `http://aloop-agora.aloop.svc` with the default namespace setting. Agora has no public route.
 
 After `/healthz` succeeds, the workflow provisions the `aloop` identity and stores its token in the `AGORA_TOKEN` key of the Kubernetes Secret `aloop-credentials`. Redeployments reuse that token. The workflow checks authenticated access from the agent pod. No Agora credential is needed in GitHub.
 
