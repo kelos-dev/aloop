@@ -35,6 +35,7 @@ type modelConfig struct {
 }
 
 type config struct {
+	KelosMCP          bool        `json:"kelos_mcp"`
 	AgoraURL          string      `json:"agora_url"`
 	GoogleRedirectURL string      `json:"google_redirect_url"`
 	Prompt            string      `json:"prompt"`
@@ -174,6 +175,21 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 	if err != nil {
 		return err
 	}
+	var kelosTools []aloop.Tool
+	if cfg.KelosMCP {
+		binary, err := exec.LookPath("kelos")
+		if err != nil {
+			return fmt.Errorf("kelos_mcp requires kelos on PATH: %w", err)
+		}
+		env := cliEnvironment()
+		if path := os.Getenv("KUBECONFIG"); path != "" {
+			env = append(env, "KUBECONFIG="+path)
+		}
+		kelosTools, err = personal.KelosTools(binary, env)
+		if err != nil {
+			return err
+		}
+	}
 	var mailbox *agora.Mailbox
 	if cfg.AgoraURL != "" {
 		mailbox, err = agora.New(cfg.AgoraURL, os.Getenv("AGORA_TOKEN"), &http.Client{Timeout: 45 * time.Second})
@@ -226,6 +242,7 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 		return err
 	}
 	tools := personal.Tools(personal.MailSources{Maildir: m, Google: google}, tasks, notifications)
+	tools = append(tools, kelosTools...)
 	if mailbox != nil {
 		tools = append(tools, mailbox.Tools()...)
 		triage = agora.Triage(inbox, triage)

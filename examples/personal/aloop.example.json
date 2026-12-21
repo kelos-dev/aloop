@@ -1,6 +1,7 @@
 {
   "prompt": "Notify me about urgent email. Save routine updates and deadlines for one daily digest.",
   "maildir": "./Maildir",
+  "kelos_mcp": false,
   "inbox": "./inbox.db",
   "notifications": "./notifications",
   "timezone": "UTC",
