@@ -33,9 +33,17 @@ jobs:
             go.sum
             examples/personal/go.sum
       - run: make ${{ matrix.target }}
+        if: matrix.target != 'image'
         env:
           TEST_FLAGS: -race
-          VERSION: ci
+      - name: Build dev image and verify the Agora client stays pinned
+        if: matrix.target == 'image'
+        run: |
+          make image AGORA_REF=main VERSION=ci
+          git diff --exit-code -- go.mod go.sum examples/personal/go.mod examples/personal/go.sum
+          pinned=$(go -C examples/personal list -m github.com/kelos-dev/agora)
+          client=$(go version -m "bin/aloop-linux-$(go env GOARCH)" | awk '$1 == "dep" && $2 == "github.com/kelos-dev/agora" {print $2, $3}')
+          test "$client" = "$pinned"
       - name: Test chat keyboard shortcuts
         if: matrix.target == 'test'
         run: node --test console/chat.test.cjs

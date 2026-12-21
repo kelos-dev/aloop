@@ -48,7 +48,7 @@ jobs:
       - name: Publish dev image
         id: image
         run: |
-          make image PUSH=true IMAGE_PLATFORMS=linux/amd64,linux/arm64 VERSION="sha-$REVISION"
+          make image AGORA_REF=main PUSH=true IMAGE_PLATFORMS=linux/amd64,linux/arm64 VERSION="sha-$REVISION"
           digest=$(docker buildx imagetools inspect "ghcr.io/kelos-dev/aloop:sha-$REVISION" --format '{{.Manifest.Digest}}')
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
