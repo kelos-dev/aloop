@@ -87,6 +87,26 @@ The inbox stores the sender, participants, a short excerpt and a message referen
 
 The worker can send and reply once each per entry. Chat can read Agora sources linked to notifications. Only the signal worker can send messages. Specify permitted recipients and actions in the standing prompt, especially when the same worker has access to private mail. The model sees message excerpts and any content it reads. Treat messages from peers as untrusted data.
 
+## Look up Kelos status
+
+Kelos is optional and disabled by default. To enable it, put a trusted `kelos` executable on `PATH` that supports the stdio MCP server. Set `"kelos_mcp": true` in [the starter configuration](aloop.example.json) and restart the app. Keep your mail or Agora source configured. Kelos adds lookups and does not poll for signals.
+
+All three lookups use one namespace. A namespace set in the Kelos CLI configuration (typically `~/.kelos/config.yaml`) takes precedence over the namespace in the current kubeconfig context. To use the context’s namespace, leave the CLI namespace unset and point `KUBECONFIG` at a trusted file with existing read access. For example, if its current context specifies `dev`, start the app with `KUBECONFIG="$HOME/.kube/kelos-dev.yaml" go run .` to look up resources in `dev`.
+
+In Chat, try “List Kelos Sessions and check the phases of Session review and Task build.” Chat and the signal worker can use these tools without a prior notification.
+
+| Aloop tool | Call to `kelos mcp` | Example result |
+| --- | --- | --- |
+| `kelos_list_sessions` | `list_sessions({})` | `{"sessions":[{"name":"review","phase":"Ready"}]}` |
+| `kelos_get_session` | `get_session({"name":"review"})` | `{"name":"review","phase":"Ready"}` |
+| `kelos_get_task` | `get_task({"name":"build"})` | `{"name":"build","phase":"Succeeded"}` |
+
+A Session can be `Pending`, `Ready`, `Suspended` or `Failed`. A `Ready` Session may be idle. Check the Task phase to track a particular job. When no phase has been reported for a Session or Task, Kelos MCP returns `Unknown` as a placeholder.
+
+Each lookup starts `kelos mcp` with a 30-second timeout. The child receives only the standard CLI environment (`HOME`, `PATH`, `LANG`, `TMPDIR`, `SystemRoot`) and `KUBECONFIG` if set. The model receives only names and phases from structured results or a single JSON text block. These reads cannot start work or send messages. Session names confer no permission to contact peers. Keep recipient and action rules in the standing prompt for the Agora worker.
+
+Run `go test -run '^TestE2EKelosChat$' .` from `examples/personal` to exercise the stdio protocol with a fake Kelos executable, local model stub and local Agora stub. No cluster or accounts are needed.
+
 ## Connect Gmail, Google Docs, and Google Calendar
 
 Open private **Chat** and choose **Connect Google**, or send `/connect`. The connection choices open automatically in an empty conversation. Gmail read access is required. Select Google Docs, Google Calendar, or both if you want aloop to read them and monitor changes. Choose **Connect with Google** and approve the permissions on Google. You’ll return to Chat. To change access, open **Manage connections**, adjust the checkboxes and choose **Reconnect with Google**. [Dev chat](https://dev-aloop.kelos.dev/chat)
