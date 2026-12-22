@@ -47,6 +47,12 @@ type config struct {
 	DailyAt           string      `json:"daily_at"`
 	WebPushContact    string      `json:"web_push_contact"`
 	WebListen         string      `json:"web_listen"`
+
+	Artifacts *artifactConfig `json:"artifacts,omitempty"`
+}
+
+type artifactConfig struct {
+	Origins map[string]string `json:"origins"`
 }
 
 func cliEnvironment() []string {
@@ -268,6 +274,9 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 	var listeners sync.WaitGroup
 	defer listeners.Wait()
 	defer cancel(nil)
+	if cfg.Artifacts != nil && cfg.WebListen == "" {
+		return errors.New("artifacts require web_listen")
+	}
 	if cfg.WebListen != "" {
 		password := os.Getenv("ALOOP_WEB_PASSWORD")
 		var push *console.BrowserPush
@@ -278,6 +287,13 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 			}
 		}
 		web := console.Config{Location: zone, ChatSchedules: true, Password: password, BrowserPush: push, Memory: agent.MemorySnapshot}
+		if a := cfg.Artifacts; a != nil {
+			web.Artifacts, err = console.OpenArtifacts(cfg.Inbox+".artifacts", os.Getenv("ALOOP_ARTIFACT_TOKEN"), a.Origins)
+			if err != nil {
+				return err
+			}
+			defer web.Artifacts.Close()
+		}
 		if google != nil {
 			web.Google = google
 			web.RetryInitialLearning = func() error { return google.QueueInitialLearning(inbox) }

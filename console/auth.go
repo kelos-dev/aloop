@@ -47,15 +47,23 @@ func (a dashboardAuth) digest(token string) []byte {
 }
 
 func (a dashboardAuth) hasSession(r *http.Request) bool {
+	return a.sessionDigest(r) != nil
+}
+
+func (a dashboardAuth) sessionDigest(r *http.Request) []byte {
 	c, err := r.Cookie(sessionCookie(r).Name)
 	if a.password == "" || err != nil {
-		return false
+		return nil
 	}
-	valid, err := a.inbox.DashboardSessionValid(a.digest(c.Value), time.Now())
+	digest := a.digest(c.Value)
+	valid, err := a.inbox.DashboardSessionValid(digest, time.Now())
 	if err != nil {
 		slog.Error("Dashboard session lookup failed", "error", err)
 	}
-	return valid
+	if !valid {
+		return nil
+	}
+	return digest
 }
 
 func browserNavigation(r *http.Request) bool {
@@ -87,6 +95,9 @@ func (a dashboardAuth) status(w http.ResponseWriter, r *http.Request) int {
 func signInTarget(raw string) *url.URL {
 	u, err := url.Parse(raw)
 	if err == nil && u.Scheme == "" && u.Host == "" {
+		if id, ok := strings.CutPrefix(u.Path, "/artifacts/"); ok && artifactID.MatchString(id) {
+			return &url.URL{Path: u.Path}
+		}
 		switch u.Path {
 		case "/inbox", "/notifications", "/chat", "/preferences", "/memory":
 			query := u.Query()

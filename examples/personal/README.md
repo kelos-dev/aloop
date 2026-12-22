@@ -151,6 +151,86 @@ The overview is public. To enable the personal views, supply `ALOOP_WEB_PASSWORD
 
 Select **Keep me signed in on this device** to stay signed in for 30 days, including after restarting the browser or aloop. With the checkbox cleared, the browser receives a session cookie valid for up to 12 hours. **Sign out** revokes the current device’s session. Changing the dashboard password invalidates existing sessions. If sign-in expires while composing a chat reply, the sign-in form keeps the message and sends it after authentication. HTTP clients can still use Basic authentication with username `aloop`. HTTPS reverse proxies should forward the original `Host` header so aloop can distinguish the public site from loopback HTTP development.
 
+## Private web artifacts
+
+Enable this optional API to publish a small static site or a live view of a named HTTPS origin. A publisher can create and delete any artifact using a dedicated bearer token. Anyone signed in to this Aloop dashboard can open an artifact link. The link alone grants no access.
+
+### Configure the server
+
+Add the following fields to `aloop.json` and run in continuous mode. Omit `artifacts` to disable the feature. Omit `origins` to allow only uploads.
+
+```json
+{
+  "web_listen": "127.0.0.1:8080",
+  "artifacts": {
+    "origins": {"docs": "https://docs.example.net"}
+  }
+}
+```
+
+- Use the existing HTTPS dashboard host. Preserve `Host` and `Sec-Fetch-*` headers when forwarding to Aloop. Keep the listener private and disable caching for artifact paths.
+- Set `ALOOP_WEB_PASSWORD` and a distinct random `ALOOP_ARTIFACT_TOKEN` of at least 32 characters in the server environment. For example, generate the token with `openssl rand -hex 32`. Give the publisher only the token. Keep secrets out of configuration files, URLs, logs and site content.
+- The server persists up to 32 artifacts in a separate bbolt file at `<inbox>.artifacts`. Uploads may contain up to 128 files and 4 MiB total including multipart headers. The live payload limit is 128 MiB. Allow extra disk space for database overhead and free pages, which bbolt reuses after deletion.
+
+### Publish and open a site
+
+With the publisher token in your environment, run the following from an empty directory. The multipart field name is the destination path. The client filename is ignored.
+
+```sh
+dashboard=https://aloop.example.com
+publish() {
+  printf 'Authorization: Bearer %s\n' "$ALOOP_ARTIFACT_TOKEN" |
+    curl --fail-with-body -sS --header @- "$@"
+}
+
+printf '%s\n' '<!doctype html><h1>Waiting for site.js</h1><script src="assets/site.js"></script>' > index.html
+printf '%s\n' 'document.querySelector("h1").textContent = "Ready"' > site.js
+publish -F 'index.html=@index.html' -F 'assets/site.js=@site.js' "$dashboard/api/artifacts"
+```
+
+Both creation endpoints return HTTP 201 with a dashboard-relative URL and an ID. Save the ID for deletion.
+
+```json
+{"id":"52b672776f1c406cbe1fd958cb32a3e0","url":"/artifacts/52b672776f1c406cbe1fd958cb32a3e0"}
+```
+
+Append the returned `url` to `$dashboard` and open it in a browser. Sign in with your dashboard password. The example displays **Ready** once the relative script loads.
+
+If the page stays on **Waiting for site.js**, the browser may be partitioning cross-site cookies, as Firefox does by default with [Total Cookie Protection](https://support.mozilla.org/en-US/kb/introducing-total-cookie-protection-standard-mode). In that case the sandbox cannot send the asset cookie and separate files return 403. For broad browser support, publish self-contained HTML with inline CSS, classic scripts and data URL images.
+
+```sh
+printf '%s\n' '<!doctype html><h1>Waiting</h1><script>document.querySelector("h1").textContent = "Ready"</script>' > inline.html
+publish -F 'index.html=@inline.html' "$dashboard/api/artifacts"
+```
+
+Include a root `index.html`. Paths must be unique and at most 256 bytes. Separate segments with `/` and use letters A–Z or a–z, digits, underscores, hyphens and dots. A segment cannot start with a dot. A trailing slash requests that directory's `index.html`. There are no directory listings or single-page app fallbacks.
+
+### Publish a live proxy or revoke a link
+
+```sh
+publish -X POST "$dashboard/api/artifacts/proxy/docs"
+# Replace this ID with the one returned when publishing.
+id=52b672776f1c406cbe1fd958cb32a3e0
+publish -X DELETE "$dashboard/api/artifacts/$id"
+```
+
+Aloop expands the `docs` name on the server. It fetches `https://docs.example.net/` for the page. A relative link to `assets/site.js` stays under the Aloop viewing path and fetches `https://docs.example.net/assets/site.js` through the proxy. Only configure trusted, dedicated public origins whose **entire path space** is safe to expose. An alias always uses its current mapping. Removing it stops existing proxies for that alias. Origins must be HTTPS DNS names without credentials, ports, paths or queries.
+
+- Only GET and HEAD reach the upstream. The same path restrictions apply. No query, browser headers, credentials or request body go upstream. Aloop checks public IPv4 addresses at connection time, skips environment proxies and never follows redirects. Keep network egress restricted to approved destinations.
+- Serve uncompressed HTTP 200 responses with a correct content type. Only the media type and charset carry over. Missing resources return 404. Redirects, other statuses, responses over 4 MiB and requests exceeding 10 seconds return 502.
+
+### Viewing limits
+
+Open the original artifact link in a browser that sends Fetch Metadata. Browser sign-in is required. HTTP Basic and publisher tokens do not grant viewing access. Aloop redirects the browser to a temporary path and sets a Secure, HttpOnly cookie scoped to that path. The view lasts ten minutes and ends on sign-out, dashboard session expiry or server restart. Use the original link to reopen it.
+
+Aloop applies a sandbox policy to every site. Scripts run with an opaque origin, without access to dashboard cookies or storage. The sandbox treats asset loads as cross-site, so the asset cookie uses `SameSite=None`. Treat the page as untrusted even though the address bar shows the Aloop host. Never enter credentials in an artifact.
+
+- Use relative URLs for classic scripts, stylesheets and images without a `crossorigin` attribute. Root-relative URLs point to the dashboard root.
+- Combine CSS into a single stylesheet or link each stylesheet directly from HTML. Firefox marks nested `@import` requests from a linked stylesheet as same-origin. Aloop rejects same-origin stylesheet and script requests to prevent the dashboard from loading untrusted content.
+- Bundle modules as classic scripts. The viewer disallows credentialed CORS, module imports, network fetches from scripts, workers, frames and forms.
+
+Uploads are immutable. Publish a replacement to get a new link. DELETE returns 204 and revokes future reads for either type. It cannot recall content already loaded. A missing or invalid publisher token returns 401. Invalid uploads and unknown origins return 400. Uploads exceeding ten seconds return 408, oversized uploads return 413 and a full store returns 507. Up to eight transfers run at a time. Requests waiting longer than three seconds for a slot return 503.
+
 ## Browser notifications
 
 On the private **Notifications** page, choose **Enable notifications** and allow the browser prompt. Each subscribed device receives new agent alerts and chat replies even when the dashboard tab is closed. The system notification shows a generic message. Tap it to open the conversation in private chat. Choose **Disable notifications** to turn them off for that browser.

@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kelos-dev/aloop"
@@ -64,6 +65,8 @@ type Config struct {
 	DailyAt     string
 	Google      GoogleConnection
 	BrowserPush *BrowserPush
+	// Artifacts enables private artifact viewing and the publisher API.
+	Artifacts *Artifacts
 	// Memory enables the private, read-only Memory page for the current profile.
 	Memory func() (aloop.MemorySnapshot, error)
 	// RetryInitialLearning queues a partial or failed review for the current profile.
@@ -150,6 +153,9 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 			}
 		}
 		v.Title = map[string]string{"/": "Overview", "/inbox": "Signal inbox", "/notifications": "Notifications", "/chat": "Chat", "/preferences": "Agent preferences", "/memory": "Memory"}[v.Path]
+		if strings.HasPrefix(v.Path, "/artifacts/") {
+			v.Title = "Artifact"
+		}
 		var err error
 		if !v.Locked {
 			if cfg.Memory != nil && (v.Path == "/memory" || v.Path == "/chat") {
@@ -223,6 +229,9 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 	}
 	for _, pattern := range pages {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { render(w, r, nil) })
+	}
+	if cfg.Artifacts != nil {
+		return cfg.Artifacts.register(mux, auth)
 	}
 	return mux, nil
 }
