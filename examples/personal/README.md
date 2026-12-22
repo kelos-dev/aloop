@@ -2,6 +2,8 @@
 
 This Go app uses aloop to process mail, schedule a daily digest and answer questions in a web console. You can add Google Docs, Google Calendar, Todoist and an Agora mailbox. The following commands run from `examples/personal` with Go 1.27.4 or later.
 
+For Kelos Sessions, [enable Aloop MCP](MCP.md) to share selected guidance, receive owner notifications and publish private artifacts.
+
 ## Try it without credentials
 
 ```sh
@@ -228,6 +230,8 @@ Aloop applies a sandbox policy to every site. Scripts run with an opaque origin,
 - Use relative URLs for classic scripts, stylesheets and images without a `crossorigin` attribute. Root-relative URLs point to the dashboard root.
 - Combine CSS into a single stylesheet or link each stylesheet directly from HTML. Firefox marks nested `@import` requests from a linked stylesheet as same-origin. Aloop rejects same-origin stylesheet and script requests to prevent the dashboard from loading untrusted content.
 - Bundle modules as classic scripts. The viewer disallows credentialed CORS, module imports, network fetches from scripts, workers, frames and forms.
+
+For safe retries, include a unique `Idempotency-Key` header on either publication POST. Repeating the key with the same files or proxy name returns the original ID and link. Different content under that key returns 409. After deletion, an identical retry returns 410. Use a fresh key for an intentional replacement.
 
 Uploads are immutable. Publish a replacement to get a new link. DELETE returns 204 and revokes future reads for either type. It cannot recall content already loaded. A missing or invalid publisher token returns 401. Invalid uploads and unknown origins return 400. Uploads exceeding ten seconds return 408, oversized uploads return 413 and a full store returns 507. Up to eight transfers run at a time. Requests waiting longer than three seconds for a slot return 503.
 

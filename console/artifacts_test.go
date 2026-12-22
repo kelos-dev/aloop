@@ -262,7 +262,8 @@ func TestParallelArtifactAssets(t *testing.T) {
 		}
 		defer a.Close()
 		a.transport = delayedOrigin{}
-		if err := a.save("site", map[string][]byte{string(originKey): []byte("docs")}); err != nil {
+		id, err := a.save("", map[string][]byte{string(originKey): []byte("docs")})
+		if err != nil {
 			t.Fatal(err)
 		}
 		const assets = 20
@@ -271,7 +272,7 @@ func TestParallelArtifactAssets(t *testing.T) {
 			go func() {
 				req := httptest.NewRequest("GET", fmt.Sprintf("/asset%d.js", i), nil)
 				w := httptest.NewRecorder()
-				a.content(w, req, "site", req.URL.Path[1:])
+				a.content(w, req, id, req.URL.Path[1:])
 				codes <- w.Code
 			}()
 		}
@@ -366,4 +367,20 @@ func TestArtifactOrigins(t *testing.T) {
 	if proxyFailure(&net.DNSError{Name: "secret.example.org"}) != "dns" || proxyFailure(context.DeadlineExceeded) != "timeout" {
 		t.Fatal("expected a sanitized failure category")
 	}
+}
+
+func TestPublicationRetryAcrossRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sites")
+	c := serveArtifacts(t, path, nil)
+	headers := publisherHeaders()
+	headers.Set("Idempotency-Key", "publication")
+	const endpoint = "/api/artifacts/proxy/docs"
+	id := c.request("POST", endpoint, headers, nil, 201).id(t)
+	c.close()
+	c = serveArtifacts(t, path, nil)
+	if got := c.request("POST", endpoint, headers, nil, 201).id(t); got != id {
+		t.Fatal("new artifact on retry")
+	}
+	c.request("DELETE", "/api/artifacts/"+id, publisherHeaders(), nil, 204)
+	c.request("POST", endpoint, headers, nil, 410)
 }

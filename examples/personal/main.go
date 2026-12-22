@@ -48,6 +48,7 @@ type config struct {
 	WebPushContact    string      `json:"web_push_contact"`
 	WebListen         string      `json:"web_listen"`
 
+	MCP       *mcpConfig      `json:"mcp,omitempty"`
 	Artifacts *artifactConfig `json:"artifacts,omitempty"`
 }
 
@@ -171,6 +172,14 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 	if dec.Decode(new(any)) != io.EOF {
 		return errors.New("trailing configuration data")
 	}
+	password := os.Getenv("ALOOP_WEB_PASSWORD")
+	artifactToken := os.Getenv("ALOOP_ARTIFACT_TOKEN")
+	mcpToken := os.Getenv("ALOOP_MCP_TOKEN")
+	if cfg.MCP != nil {
+		if err := cfg.MCP.validate(cfg.WebListen, mcpToken, password, artifactToken); err != nil {
+			return err
+		}
+	}
 	googleClient := os.Getenv("GOOGLE_OAUTH_CLIENT_JSON")
 	hasMail := cfg.Maildir != "" || googleClient != ""
 	if interval <= 0 || cfg.Inbox == "" || cfg.Timezone == "" || (!hasMail && cfg.AgoraURL == "") {
@@ -278,7 +287,6 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 		return errors.New("artifacts require web_listen")
 	}
 	if cfg.WebListen != "" {
-		password := os.Getenv("ALOOP_WEB_PASSWORD")
 		var push *console.BrowserPush
 		if cfg.WebPushContact != "" && password != "" {
 			push, err = console.NewBrowserPush(inbox, cfg.WebPushContact, http.DefaultTransport)
@@ -288,7 +296,7 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 		}
 		web := console.Config{Location: zone, ChatSchedules: true, Password: password, BrowserPush: push, Memory: agent.MemorySnapshot}
 		if a := cfg.Artifacts; a != nil {
-			web.Artifacts, err = console.OpenArtifacts(cfg.Inbox+".artifacts", os.Getenv("ALOOP_ARTIFACT_TOKEN"), a.Origins)
+			web.Artifacts, err = console.OpenArtifacts(cfg.Inbox+".artifacts", artifactToken, a.Origins)
 			if err != nil {
 				return err
 			}
@@ -301,6 +309,13 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 		handler, err := console.New(inbox, web)
 		if err != nil {
 			return err
+		}
+		if cfg.MCP != nil {
+			var publisher *artifactPublisher
+			if cfg.Artifacts != nil {
+				publisher = &artifactPublisher{handler, artifactToken, cfg.MCP.PublicOrigin, cfg.Artifacts.Origins}
+			}
+			handler = cfg.MCP.mount(handler, mcpToken, inbox, publisher)
 		}
 		listener, err := net.Listen("tcp", cfg.WebListen)
 		if err != nil {

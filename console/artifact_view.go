@@ -105,7 +105,7 @@ func (a *Artifacts) serve(w http.ResponseWriter, r *http.Request, auth dashboard
 		return
 	}
 	_, name, ok := strings.Cut(rest, "/")
-	if !ok || (name != "" && !validSitePath(strings.TrimSuffix(name, "/"))) {
+	if !ok || (name != "" && !ValidSitePath(strings.TrimSuffix(name, "/"))) {
 		http.NotFound(w, r)
 		return
 	}
