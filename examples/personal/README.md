@@ -155,6 +155,8 @@ Select **Keep me signed in on this device** to stay signed in for 30 days, inclu
 
 Enable this optional API to publish a small static site or a live view of a named HTTPS origin. A publisher can create and delete any artifact using a dedicated bearer token. Anyone signed in to this Aloop dashboard can open an artifact link. The link alone grants no access.
 
+To publish from a Kelos Session, [install the optional stdio MCP publisher](../artifact-mcp/README.md). It uploads explicitly listed workspace files or creates a proxy by name.
+
 ### Configure the server
 
 Add the following fields to `aloop.json` and run in continuous mode. Omit `artifacts` to disable the feature. Omit `origins` to allow only uploads.

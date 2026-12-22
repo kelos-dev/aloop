@@ -10,13 +10,16 @@ BINARY ?= bin/aloop
 TEST_FLAGS ?=
 comma := ,
 
-.PHONY: build demo build-agora verify test test-e2e image
+.PHONY: build demo build-artifact-mcp build-agora verify test test-e2e image
 
 build: ## Build the personal agent sample.
 	CGO_ENABLED=0 go -C $(SAMPLE) build -o "$(abspath $(BINARY))" .
 
 demo: ## Process a synthetic email locally without account credentials.
 	go -C $(SAMPLE) run ./demo
+
+build-artifact-mcp: ## Build the optional stdio publisher for Linux Sessions.
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) go build -o bin/aloop-artifact-mcp ./cmd/aloop-artifact-mcp
 
 build-agora: ## Build the Agora server and CLI, defaulting to the sample's client revision.
 	@set -e; dir="$(AGORA_DIR)"; \

@@ -1,0 +1,29 @@
+apiVersion: kelos.dev/v1alpha2
+kind: AgentConfig
+metadata:
+  name: aloop-artifacts
+spec:
+  agentsMD: |
+    Publish only when asked. Write finished, non-sensitive site assets under
+    /workspace/aloop-site and pass their relative paths to publish_site.
+    Use publish_proxy only with an Aloop origin name. Return the viewer URL
+    and artifact ID. Never print the publisher token or MCP configuration.
+  mcpServers:
+    - name: aloop-artifacts
+      type: stdio
+      command: sh
+      args:
+        - -ec
+        - |
+          mkdir -p "$ALOOP_SITE_ROOT"
+          exec /usr/local/bin/aloop-artifact-mcp
+      env:
+        - name: ALOOP_BASE_URL
+          value: https://aloop.example.com
+        - name: ALOOP_SITE_ROOT
+          value: /workspace/aloop-site
+        - name: ALOOP_ARTIFACT_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: aloop-artifact-publisher
+              key: token

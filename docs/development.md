@@ -20,6 +20,7 @@ The [framework](../go.mod) uses Go 1.25 or later. The [personal agent sample](..
 | `make demo` | Run the sample with synthetic mail and a scripted worker. |
 | `make verify` | Check Go formatting, module files, and `go vet`. |
 | `make build` | Build the personal agent executable at `bin/aloop`. |
+| `make build-artifact-mcp` | Build the [optional Linux Session publisher](../examples/artifact-mcp/) at `bin/aloop-artifact-mcp`. |
 | `make test` | Run Go unit and component tests. |
 | `node --test console/chat.test.cjs` | Test chat keyboard shortcuts and touch input with Node.js. |
 | `make test-e2e` | Exercise the CLI across process restarts and run the email-to-digest scenario with local fixtures. |
