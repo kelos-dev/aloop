@@ -1,6 +1,7 @@
 package console
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -26,12 +27,15 @@ const (
 )
 
 var (
-	artifactID = regexp.MustCompile(`^[a-f0-9]{32}$`)
-	sitePath   = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*(/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*$`)
-	dnsName    = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
-	originKey  = []byte("@origin")
-	errFull    = errors.New("artifact limit reached")
-	errSite    = errors.New("invalid site")
+	artifactID   = regexp.MustCompile(`^[a-f0-9]{32}$`)
+	sitePath     = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*(/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*$`)
+	dnsName      = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	publications = []byte("publications")
+	errConflict  = errors.New("publication key already used")
+	errRemoved   = errors.New("artifact removed")
+	originKey    = []byte("@origin")
+	errFull      = errors.New("artifact limit reached")
+	errSite      = errors.New("invalid site")
 )
 
 // Artifacts stores immutable sites separately from the agent's private inbox.
@@ -136,10 +140,15 @@ func (a *Artifacts) publish(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var key [16]byte
-	rand.Read(key[:])
-	id := hex.EncodeToString(key[:])
-	err := a.save(id, files)
+	id, err := a.save(r.Header.Get("Idempotency-Key"), files)
+	if err == errConflict {
+		http.Error(w, "Publication key already used with different content.", http.StatusConflict)
+		return
+	}
+	if err == errRemoved {
+		http.Error(w, "Artifact removed.", http.StatusGone)
+		return
+	}
 	if err == errFull {
 		http.Error(w, "Delete an artifact to free space.", http.StatusInsufficientStorage)
 		return
@@ -156,11 +165,48 @@ func (a *Artifacts) publish(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"id": id, "url": entry})
 }
 
-func (a *Artifacts) save(id string, files map[string][]byte) error {
-	return a.db.Update(func(tx *bolt.Tx) error {
+func (a *Artifacts) save(requestID string, files map[string][]byte) (string, error) {
+	var key [16]byte
+	rand.Read(key[:])
+	id := hex.EncodeToString(key[:])
+	var digest []byte
+	if requestID != "" {
+		// Hash the validated files in stable name order, independent of multipart boundaries.
+		h := sha256.New()
+		if err := json.NewEncoder(h).Encode(files); err != nil {
+			return "", err
+		}
+		digest = h.Sum(nil)
+	}
+	err := a.db.Update(func(tx *bolt.Tx) error {
+		if requestID != "" {
+			// Commit the receipt with the site. Keep it after deletion so a
+			// delayed retry cannot restore a revoked artifact.
+			b, err := tx.CreateBucketIfNotExists(publications)
+			if err != nil {
+				return err
+			}
+			k := sha256.Sum256([]byte(requestID))
+			if receipt := b.Get(k[:]); receipt != nil {
+				prior, ok := bytes.CutPrefix(receipt, digest)
+				if !ok {
+					return errConflict
+				}
+				if tx.Bucket(prior) == nil {
+					return errRemoved
+				}
+				id = string(prior)
+				return nil
+			}
+			if err := b.Put(k[:], append(digest, id...)); err != nil {
+				return err
+			}
+		}
 		count := 0
-		if err := tx.ForEach(func([]byte, *bolt.Bucket) error {
-			count++
+		if err := tx.ForEach(func(name []byte, _ *bolt.Bucket) error {
+			if !bytes.Equal(name, publications) {
+				count++
+			}
 			return nil
 		}); err != nil {
 			return err
@@ -179,6 +225,7 @@ func (a *Artifacts) save(id string, files map[string][]byte) error {
 		}
 		return nil
 	})
+	return id, err
 }
 
 func (a *Artifacts) remove(w http.ResponseWriter, r *http.Request) {
@@ -212,7 +259,8 @@ func (a *Artifacts) acquire(w http.ResponseWriter, r *http.Request) bool {
 	}
 }
 
-func validSitePath(name string) bool {
+// ValidSitePath reports whether a relative file name is safe for the site API.
+func ValidSitePath(name string) bool {
 	return len(name) <= 256 && sitePath.MatchString(name)
 }
 
@@ -235,7 +283,7 @@ func readSite(w http.ResponseWriter, r *http.Request) (map[string][]byte, error)
 		}
 		// Multipart filenames can be reduced to a basename. Field names retain the full site path.
 		name := part.FormName()
-		if _, duplicate := files[name]; duplicate || len(files) >= maxFiles || !validSitePath(name) {
+		if _, duplicate := files[name]; duplicate || len(files) >= maxFiles || !ValidSitePath(name) {
 			return nil, errSite
 		}
 		files[name], err = io.ReadAll(part)
