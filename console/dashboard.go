@@ -93,6 +93,9 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 	if cfg.Kelos != nil && cfg.Password == "" {
 		return nil, errors.New("Kelos requires a dashboard password")
 	}
+	if cfg.Kelos != nil && cfg.Kelos.countsToken == cfg.Password {
+		return nil, errors.New("Kelos message counts require a token distinct from the dashboard password")
+	}
 	if cfg.Location == nil {
 		cfg.Location = time.UTC
 	}
@@ -258,9 +261,6 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 	}
 	if cfg.Kelos != nil {
 		pages = append(pages, "GET /kelos")
-		if cfg.Kelos.manage {
-			cfg.Kelos.register(mux, auth)
-		}
 	}
 	for _, pattern := range pages {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { render(w, r, nil) })

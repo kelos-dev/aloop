@@ -2,17 +2,12 @@ package console
 
 import (
 	"context"
-	"encoding/json"
 	"encoding/xml"
 	"net/http"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
-
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 )
 
 type kelosMessage struct {
@@ -27,11 +22,13 @@ type kelosHistory struct {
 	Limited  bool
 }
 
-type kelosEvent struct {
-	Type, Text, Status, RequestID, HistoryCursor string
-	HistoryPage, HistoryLimited                  bool
-	Timestamp                                    time.Time
-	HistoryState                                 struct {
+type kelosSnapshot struct {
+	Events []struct {
+		Type, Text, Status string
+		Timestamp          time.Time
+	}
+	Limited      *bool
+	HistoryState *struct {
 		ActiveTurnStarted time.Time
 		PendingTurn       *struct{ Text string }
 	}
@@ -40,87 +37,46 @@ type kelosEvent struct {
 func (k *Kelos) history(ctx context.Context, s kelosSession) (kelosHistory, error) {
 	var h kelosHistory
 	select {
-	case k.bridges <- struct{}{}:
-		defer func() { <-k.bridges }()
+	case k.histories <- struct{}{}:
+		defer func() { <-k.histories }()
 	default:
 		return h, kelosFailure(ctx, "history", nil, "busy")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
-	conn, resp, err := websocket.Dial(ctx, k.endpoint(s, "connect"), &websocket.DialOptions{
-		HTTPClient: &k.client,
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + k.token}},
-	})
+	// The interactive bridge can acknowledge a pending resume on history completion.
+	req, err := http.NewRequestWithContext(ctx, "GET", k.origin+"/api/sessions/"+k.namespace+"/"+s.Name+"/history", nil)
 	if err != nil {
-		return h, kelosFailure(ctx, "history", resp, proxyFailure(err))
+		return h, err
 	}
-	defer conn.CloseNow()
-	conn.SetReadLimit(256 << 10)
-	var requestID string
-	request := map[string]any{"type": "subscribe", "historyBounds": true, "historyItems": 30, "historyBytes": 128 << 10}
-	budget := 1 << 20
-	for page := range 3 {
-		if err := wsjson.Write(ctx, conn, request); err != nil {
-			return h, kelosFailure(ctx, "history", resp, proxyFailure(err))
-		}
-		var start *kelosEvent
-		var messages []kelosMessage
-		for {
-			_, data, err := conn.Read(ctx)
-			if err != nil {
-				return h, kelosFailure(ctx, "history", resp, proxyFailure(err))
-			}
-			budget -= len(data)
-			var event kelosEvent
-			if budget < 0 || json.Unmarshal(data, &event) != nil {
-				return h, kelosFailure(ctx, "history", resp, "invalid_data")
-			}
-			// Live events can arrive between the subscription and older pages.
-			if start == nil {
-				if event.Type == "error" {
-					return h, kelosFailure(ctx, "history", resp, "unavailable")
-				}
-				if event.Type == "history.start" && event.HistoryPage == (page > 0) && event.RequestID == requestID {
-					start = &event
-				}
-				continue
-			}
-			if event.Type == "history.end" {
-				if event.RequestID != start.RequestID || event.HistoryPage != start.HistoryPage {
-					return h, kelosFailure(ctx, "history", resp, "page_mismatch")
-				}
-				if page == 0 {
-					h.Started = event.HistoryState.ActiveTurnStarted
-					if pending := event.HistoryState.PendingTurn; pending != nil {
-						messages = append(messages, kelosUserMessages(pending.Text, time.Time{}, true)...)
-					}
-				}
-				break
-			}
-			switch event.Type {
-			case "user.message", "user.message.steered":
-				messages = append(messages, kelosUserMessages(event.Text, event.Timestamp, false)...)
-			case "assistant.message", "assistant.delta":
-				messages = append(messages, kelosMessage{Sender: "Assistant", Body: event.Text, Time: event.Timestamp})
-			case "turn.completed":
-				if !event.Timestamp.IsZero() {
-					messages = append(messages, kelosMessage{Sender: "Turn " + event.Status, Time: event.Timestamp})
-				}
+	var snapshot kelosSnapshot
+	if err := k.readJSON(req, "history", k.token, 1<<20, &snapshot); err != nil {
+		return h, err
+	}
+	if snapshot.Events == nil || snapshot.Limited == nil || snapshot.HistoryState == nil {
+		return h, kelosFailure(ctx, "history", nil, "invalid_snapshot")
+	}
+	h.Started = snapshot.HistoryState.ActiveTurnStarted
+	h.Limited = *snapshot.Limited
+	for _, event := range snapshot.Events {
+		switch event.Type {
+		case "user.message", "user.message.steered":
+			h.Messages = append(h.Messages, kelosUserMessages(event.Text, event.Timestamp, false)...)
+		case "assistant.message", "assistant.delta":
+			h.Messages = append(h.Messages, kelosMessage{Sender: "Assistant", Body: event.Text, Time: event.Timestamp})
+		case "turn.completed":
+			if !event.Timestamp.IsZero() {
+				h.Messages = append(h.Messages, kelosMessage{Sender: "Turn " + event.Status, Time: event.Timestamp})
 			}
 		}
-		slices.Reverse(messages)
-		h.Messages = append(h.Messages, messages...)
-		if len(h.Messages) > 60 {
-			h.Messages = h.Messages[:60]
-			h.Limited = true
-			break
-		}
-		h.Limited = start.HistoryLimited || start.HistoryCursor != ""
-		if start.HistoryCursor == "" || len(h.Messages) >= 30 {
-			break
-		}
-		requestID = strconv.Itoa(page + 1)
-		request = map[string]any{"type": "history", "requestId": requestID, "historyCursor": start.HistoryCursor}
+	}
+	if pending := snapshot.HistoryState.PendingTurn; pending != nil {
+		h.Messages = append(h.Messages, kelosUserMessages(pending.Text, time.Time{}, true)...)
+	}
+	slices.Reverse(h.Messages)
+	if len(h.Messages) > 60 {
+		h.Messages = h.Messages[:60]
+		h.Limited = true
 	}
 	return h, nil
 }

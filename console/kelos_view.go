@@ -8,20 +8,22 @@ import (
 	"time"
 )
 
+type kelosState struct {
+	State string
+	Count int
+}
+
 type kelosView struct {
 	Namespace, Error, HistoryError string
 	Sessions                       []kelosSession
 	Roots                          []*kelosNode
 	Selected                       *kelosNode
 	Reporting, MetadataUnavailable bool
-	Edges                          []kelosEdge
+	Traffic                        kelosTraffic
+	States                         []kelosState
+	SharedPR                       []*kelosSession
 	History                        kelosHistory
-	CanSuspend, CanResume, More    bool
-}
-
-type kelosEdge struct {
-	Label, Session, State string
-	Deliveries, Message   int
+	More                           bool
 }
 
 var kelosPR = regexp.MustCompile(`^https://github\.com/([a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+)/pull/([1-9][0-9]*)/?$`)
@@ -53,86 +55,67 @@ func (k *Kelos) view(ctx context.Context, name string, location *time.Location) 
 		sessions = sessions[:200]
 		v.More = true
 	}
+	names := make(map[string]int)
+	states := make(map[string]int)
 	for i := range sessions {
-		sessions[i].LastActivityAt = sessions[i].LastActivityAt.In(location)
+		s := &sessions[i]
+		s.LastActivityAt = s.LastActivityAt.In(location)
+		states[s.State()]++
+		names[s.DisplayName]++
+	}
+	for _, state := range []string{"Waiting for input", "Failed", "Working", "Ready", "Idle", "Pending", "Resetting", "Suspended"} {
+		if n := states[state]; n > 0 {
+			v.States = append(v.States, kelosState{state, n})
+		}
+	}
+	for i := range sessions {
+		s := &sessions[i]
+		if names[s.DisplayName] > 1 && s.DisplayName != s.Name {
+			s.DisplayName += " (" + s.Name + ")"
+		}
 	}
 	v.Sessions = sessions
-	if name == "" {
-		for _, state := range []string{"Waiting for input", "Working", "Ready", "Idle"} {
-			if i := slices.IndexFunc(sessions, func(s kelosSession) bool { return s.State() == state }); i >= 0 {
-				name = sessions[i].Name
-				break
-			}
-		}
-		if name == "" {
-			name = sessions[0].Name
-		}
-	}
 	var managers map[string]string
 	if k.metadata != nil {
 		managers, err = k.metadata.managers(ctx)
 		v.MetadataUnavailable = err != nil
 	}
+	v.Traffic = k.traffic(ctx, sessions, name)
 	v.reportingLines(name, managers)
+	if name == "" {
+		return v
+	}
 	s := v.Selected
 	if s == nil {
 		v.Error = "That Session is unavailable. Select another Session."
 		return v
 	}
-	v.CanSuspend = k.manage && s.can("suspend")
-	v.CanResume = k.manage && s.can("resume")
+	if pr := s.PR(); pr != nil {
+		for i := range sessions {
+			peer := &sessions[i]
+			if other := peer.PR(); other != nil && peer.Name != s.Name && strings.EqualFold(other.URL, pr.URL) {
+				v.SharedPR = append(v.SharedPR, peer)
+			}
+		}
+	}
 	if s.ready() {
 		v.History, err = k.history(ctx, *s.kelosSession)
 		if err != nil {
-			v.HistoryError = "Could not load all messages. Refresh to retry."
+			v.HistoryError = "Messages unavailable. Check read-only history support and access in Kelos Console."
 		}
 	} else {
 		v.HistoryError = "Messages are available when the Session is ready."
 	}
-	v.connections()
 	return v
-}
-
-func (v *kelosView) connections() {
-	pods := make(map[string]kelosSession)
-	for _, s := range v.Sessions {
-		// Kelos truncates longer workload names before adding the Pod ordinal.
-		if s.Name != v.Selected.Name && len(s.Name) <= 52 {
-			pods["Kelos Pod "+s.Name+"-0"] = s
-		}
-	}
-	senders := make(map[string]int)
-	for i, m := range v.History.Messages {
-		if m.Handle == "" {
-			continue
-		}
-		if j, ok := senders[m.Handle]; ok {
-			v.Edges[j].Deliveries++
-			continue
-		}
-		edge := kelosEdge{Label: m.Sender, Deliveries: 1, Message: i}
-		// A Pod label offers navigation only. Never use it to authorize actions.
-		if peer, ok := pods[m.Sender]; ok {
-			edge.Session, edge.State = peer.Name, peer.State()
-		}
-		senders[m.Handle] = len(v.Edges)
-		v.Edges = append(v.Edges, edge)
-	}
-	if pr := v.Selected.PR(); pr != nil {
-		for _, peer := range v.Sessions {
-			if other := peer.PR(); other != nil && peer.Name != v.Selected.Name && strings.EqualFold(other.URL, pr.URL) {
-				v.Edges = append(v.Edges, kelosEdge{Label: peer.DisplayName, Session: peer.Name, State: peer.State()})
-			}
-		}
-	}
 }
 
 type kelosNode struct {
 	*kelosSession
-	Manager *kelosNode
-	Workers []*kelosNode
-	Current bool
-	Issue   string
+	Manager  *kelosNode
+	Exchange *kelosPair
+	Workers  []*kelosNode
+	Current  bool
+	Issue    string
 }
 
 func (node *kelosNode) Managers() []*kelosNode {
@@ -181,6 +164,20 @@ func (v *kelosView) reportingLines(selected string, managers map[string]string) 
 		if node.Issue == "" {
 			node.Manager = manager
 			manager.Workers = append(manager.Workers, node)
+		}
+	}
+	// Only decorate established reporting lines. Either peer can be first
+	// in the activity-ordered Session list.
+	for _, pair := range v.Traffic.Pairs {
+		left, right := byUID[pair.Left.UID], byUID[pair.Right.UID]
+		if left == nil || right == nil {
+			continue
+		}
+		switch {
+		case right.Manager == left:
+			right.Exchange = &pair
+		case left.Manager == right:
+			left.Exchange = &kelosPair{pair.Right, pair.Left, pair.Reverse, pair.Forward}
 		}
 	}
 	for _, node := range nodes {
