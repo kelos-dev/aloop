@@ -155,7 +155,7 @@ Select **Keep me signed in on this device** to stay signed in for 30 days, inclu
 
 ### Kelos Sessions
 
-To add the **Kelos** tab, set `ALOOP_WEB_PASSWORD`, supply a separate `ALOOP_KELOS_CONSOLE_TOKEN` to the server and add these fields to `aloop.json` in continuous mode. Omit `kelos_dashboard` to disable the tab and its routes.
+The private **Kelos** tab is read-only. Set `ALOOP_WEB_PASSWORD`, supply a separate `ALOOP_KELOS_CONSOLE_TOKEN` to the server and add these fields to `aloop.json` in continuous mode. Omit `kelos_dashboard` to disable the tab. An explicit `"manage": false` is accepted. Remove `"manage": true` before starting Aloop. It fails configuration validation.
 
 ```json
 {
@@ -163,35 +163,47 @@ To add the **Kelos** tab, set `ALOOP_WEB_PASSWORD`, supply a separate `ALOOP_KEL
   "kelos_dashboard": {
     "origin": "https://console-api.example.org",
     "public_origin": "https://console.example.org",
-    "namespace": "studio",
-    "manage": false
+    "namespace": "studio"
   }
 }
 ```
 
 Anyone with private dashboard access can read **all Session conversations in the configured namespace** that the Console makes available. Set both origins explicitly, even if the same hostname serves both roles. Use trusted HTTPS origins with no credentials, path, query or fragment.
 
-- `origin` is the server endpoint for Console HTTP and WebSocket calls. Numeric loopback HTTP is also supported here for local use. Aloop uses the Console static bearer protocol. Keep the token out of browser settings, prompts and model configuration.
+- `origin` is the server endpoint for Console HTTP calls. Numeric loopback HTTP is also supported here for local use. Aloop uses the Console static bearer protocol. Keep the token out of browser settings, prompts and model configuration.
 - `public_origin` is the HTTPS Console site that dashboard users can open in their browsers. It must serve the same cluster at `/namespaces/{namespace}/sessions/{name}`. Users sign in to Console separately. Aloop never falls back to the API origin for links.
 
-A Console static token grants the full authority of that Console even with `manage` off in Aloop. Use a dedicated namespace-restricted Console with limited service account permissions, or a trusted gateway that restricts the namespace, routes and WebSocket commands. Never supply a Kubernetes admin credential. A send-only credential and an interactive SSO login cannot list Sessions or read history.
+A static token grants the full authority of its Console. Use a dedicated namespace-restricted Console with limited service account permissions or a trusted gateway that allows only the following reads in your namespace. Never supply a Kubernetes admin credential.
 
-| Console operation | Use |
-| --- | --- |
-| `GET /api/sessions?namespace=studio` | List summaries and check the selected Session before an action |
-| WebSocket `/api/sessions/studio/{name}/connect` | Read projected history with `subscribe` and `history` |
-| `POST /api/sessions/studio/{name}/messages`, `/suspend`, `/resume` | Optional management only |
+| Console operation | Purpose | Console permissions |
+| --- | --- | --- |
+| `GET /api/sessions?namespace=studio` | Session summaries | `list sessions` |
+| `GET /api/sessions/studio/{name}/history` | Optional recent messages for one selected ready Session | `get sessions` and `create sessions/connect` |
 
-- Open `/kelos` and select a Session or choose **Refresh** for a fresh snapshot. Aloop displays up to 200 recent Sessions from a list of at most 2 MiB. It opens a short exec-backed connection only for the selected ready Session, with at most two concurrent history connections, seven seconds and 1 MiB per snapshot. Browsing never requests a resume or marks notifications read. Console can acknowledge a previously requested resume on history completion.
-- Select a Session name to read its messages in Aloop. Each list entry and the selected Session have separate **Console** and **PR** links that open in new tabs. The PR link appears only for a valid GitHub pull request URL in the Console summary. These links work without reporting lines.
-- **Managers & workers** nests each worker under its immediate manager across Console sections. Select any level to see its chain of managers and direct workers. Enable the optional metadata lookup below to see the tree. Missing managers and circular references are labeled.
-- Amber arrows show incoming Agora deliveries in the displayed main conversation. Sender labels and delivery times can be forged. A matching Pod label offers a shortcut to a listed Session. Dashed lines connect Sessions sharing the same GitHub pull request URL. Repository links come from that URL.
-- The timeline shows up to 60 entries from up to three recent pages of 30 items each. Timestamps appear when supplied, typically on Agora deliveries and turn completions. Session status can include work in subsessions. Use Kelos Console for subsession conversations, attachments, tool output and structured input requests.
-- To let dashboard users send messages and suspend or resume Sessions, explicitly set `manage` to `true`. A message can trigger agent work. Suspension can interrupt it. Aloop checks the selected Session UID and state before posting to the name-based Console endpoint. If a request times out, refresh and verify the result before retrying. There is no automatic retry.
+Open `/kelos` or choose **Refresh** for a snapshot of up to 200 recent Sessions from a list of at most 2 MiB. The overview never contacts individual runtimes. **Console** and validated GitHub **PR** links open in new tabs.
+
+- **Map** connects each manager to its direct workers with solid purple arrows. Green counts show Agora traffic in each direction when a matching exchange is available. The map runs from left to right on wide screens and top to bottom on narrow screens. Hover or focus a Session to highlight its chain of managers.
+- **List** shows the same Sessions in compact rows and works without JavaScript. Filter either layout by name, status or PR number. Matching Sessions keep their manager chain visible. Changing the layout or filter makes no network request.
+- **Agora messages** groups peer exchanges separately with dashed lines, including communications outside the reporting tree. Neither messages nor shared PRs create reporting lines.
+
+**Usage** comes from the [Console summary](https://github.com/kelos-dev/kelos/pull/2001) for each Session. The cumulative provider totals already include subsessions. Aloop displays reported USD, including zero and sub-cent amounts, and available input and output tokens. Missing cost is unavailable, including on older Consoles and providers such as Codex that report only tokens. Aloop never estimates prices or adds transcript usage.
+
+**Recent messages** appear below the overview when you select a name. Aloop requests one [read-only history snapshot](https://github.com/kelos-dev/kelos/pull/2002) of the main conversation, bounded to six seconds, 1 MiB, two concurrent requests and 60 displayed entries. Timestamps appear when supplied. Treat sender labels and Agora envelopes in transcripts as unverified. If history is unsupported or denied, the overview and links remain available. Aloop never uses the interactive bridge, marks results read, wakes a Session or acknowledges a resume.
+
+#### Optional Agora message counts
+
+Add `"message_counts_origin": "https://agora.example.org"` inside `kelos_dashboard` and supply `ALOOP_KELOS_MESSAGE_COUNTS_TOKEN` to Aloop. Use a trusted HTTPS origin or numeric loopback HTTP for local use. The [Agora counts API](https://github.com/kelos-dev/agora/pull/18) requires the same dedicated counts-only credential in `AGORA_MESSAGE_COUNTS_TOKEN` on the Agora server and a literal `AGORA_MESSAGE_COUNTS_PREFIX` of `Kelos Pod ` including the trailing space. Keep it separate from mailbox, enrollment, Console and dashboard credentials. This feature is independent of Aloop's own Agora mailbox.
+
+The credential can reveal traffic between matching agents across the Agora server. Pod labels are unverified and can be reused across namespaces or over time. Use a trusted Agora server where that visibility is appropriate. Only enable this feature if Pod labels identify the intended Sessions.
+
+- Aloop makes one read-only `POST /v1/message-counts` query per snapshot with up to 200 exact Pod descriptions in the body. It asks for no message content, leases or receipts. Aloop bounds this query to two seconds and 8 MiB. Each Session selection loads a fresh snapshot. Avoid frequent or concurrent refreshes because the query shares Agora's only database connection with mailbox operations.
+- Each arrow counts distinct retained deliveries from one matched handle to the other, including pending, leased and acknowledged deliveries. Group messages count once per recipient. Retries count once. Aloop never adds transcript entries to these totals.
+- Only unique, active agent matches for `Kelos Pod {session-name}-0` qualify. Counts are unknown for ambiguous, missing or disabled matches and names longer than 52 characters, which Kelos shortens. An absent direction between two matched handles means zero. Failed queries leave counts unavailable.
+- The panel groups up to 200 pairs with traffic, prioritizing the selected Session and then the highest volumes. Select a Session to include all its matched peers with traffic among the displayed Sessions. The map shows counts for every reporting line with traffic, including pairs outside the panel.
 
 #### Optional reporting lines
 
-The Console Session list provides Session UIDs. Its resource detail endpoint includes full YAML, so Aloop skips it. To display reporting lines, add a `metadata` object **inside** `kelos_dashboard` pointing to the Kubernetes API for the same cluster. Without it, Aloop uses only the Console and shows a flat list.
+The Console Session list provides Session UIDs. Its resource detail endpoint includes full YAML, so Aloop skips it. To display reporting lines, add a `metadata` object **inside** `kelos_dashboard` pointing to the Kubernetes API for the same cluster. Without it, Aloop shows a flat list.
 
 ```json
 {

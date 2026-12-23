@@ -13,8 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 	"github.com/kelos-dev/aloop"
 )
 
@@ -25,7 +23,7 @@ const kelosList = `[
  {"name":"editor-child","namespace":"sample","uid":"d","phase":"Ready","active":false,"pullRequest":{"url":"https://github.com/example/other/pull/12"}}
 ]`
 
-func kelosDashboard(t *testing.T, manage bool, upstream http.HandlerFunc) http.Handler {
+func kelosDashboard(t *testing.T, cfg KelosConfig, upstream http.HandlerFunc) http.Handler {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer console-secret" || r.Header.Get("Cookie") != "" {
@@ -34,7 +32,8 @@ func kelosDashboard(t *testing.T, manage bool, upstream http.HandlerFunc) http.H
 		upstream(w, r)
 	}))
 	t.Cleanup(server.Close)
-	k, err := NewKelos(KelosConfig{Origin: server.URL, PublicOrigin: "https://kelos.example", Namespace: "sample", Manage: manage}, "console-secret")
+	cfg.Origin, cfg.PublicOrigin, cfg.Namespace = server.URL, "https://kelos.example", "sample"
+	k, err := NewKelos(cfg, "console-secret")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,9 +83,8 @@ func TestKelosConfiguration(t *testing.T) {
 }
 
 func TestKelosPrivateSnapshot(t *testing.T) {
-	var lists, connections atomic.Int32
-	closed := make(chan struct{}, 1)
-	h := kelosDashboard(t, false, func(w http.ResponseWriter, r *http.Request) {
+	var lists, histories atomic.Int32
+	h := kelosDashboard(t, KelosConfig{}, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" {
 			t.Errorf("unexpected %s", r.Method)
 		}
@@ -94,51 +92,22 @@ func TestKelosPrivateSnapshot(t *testing.T) {
 		case "/api/sessions?namespace=sample":
 			lists.Add(1)
 			io.WriteString(w, kelosList)
-		case "/api/sessions/sample/editor/connect":
-			connections.Add(1)
-			conn, err := websocket.Accept(w, r, nil)
-			if err != nil {
-				t.Error(err)
-				return
+		case "/api/sessions/sample/editor/history":
+			histories.Add(1)
+			if r.Header.Get("Upgrade") != "" || r.ContentLength != 0 {
+				t.Error("unexpected history request")
 			}
-			defer conn.CloseNow()
-			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-			defer cancel()
-			var sub struct {
-				Type                       string
-				HistoryBounds              bool
-				HistoryItems, HistoryBytes int
-			}
-			if err := wsjson.Read(ctx, conn, &sub); err != nil || sub.Type != "subscribe" || !sub.HistoryBounds || sub.HistoryItems <= 0 || sub.HistoryBytes <= 0 {
-				t.Errorf("subscription %+v: %v", sub, err)
-				return
-			}
-			send := func(data string) {
-				if err := conn.Write(ctx, websocket.MessageText, []byte(data)); err != nil {
-					t.Error(err)
-				}
-			}
-			send(`{"type":"history.start","historyLimited":true,"historyCursor":"cursor"}`)
 			const delivery = `<agora-message from="peer" from-name="Kelos Pod docs-0" id="m1" conversation="c1" participants="peer,editor" sequence="1" created-at="2026-01-12T11:10:15.000Z" truncated="false">Read &amp; review&#xA;&lt;script&gt;</agora-message>`
-			if err := wsjson.Write(ctx, conn, map[string]string{"type": "user.message", "text": delivery + "\n\n" + delivery}); err != nil {
-				t.Error(err)
-			}
-			send(`{"type":"tool.completed","text":"private","output":"private"}`)
-			send(`{"type":"assistant.delta","text":"Looking <now>"}`)
-			send(`{"type":"history.end","historyState":{"pendingTurn":{"text":"Later"},"activeTurnStarted":"2026-01-12T11:11:00Z"}}`)
-			var page struct{ Type, RequestID, HistoryCursor string }
-			if err := wsjson.Read(ctx, conn, &page); err != nil || page.Type != "history" || page.RequestID == "" || page.HistoryCursor != "cursor" {
-				t.Errorf("page %+v: %v", page, err)
-				return
-			}
-			send(`{"type":"assistant.message","text":"live event"}`)
-			send(`{"type":"history.start","historyPage":true,"requestId":"` + page.RequestID + `"}`)
-			send(`{"type":"user.message.steered","text":"Earlier"}`)
-			send(`{"type":"history.end","historyPage":true,"requestId":"` + page.RequestID + `"}`)
-			if _, _, err := conn.Read(ctx); err == nil || ctx.Err() != nil {
-				t.Error("history connection left open")
-			}
-			closed <- struct{}{}
+			json.NewEncoder(w).Encode(map[string]any{
+				"events": []map[string]string{
+					{"type": "user.message.steered", "text": "Earlier"},
+					{"type": "user.message", "text": delivery},
+					{"type": "tool.completed", "text": "private", "output": "private"},
+					{"type": "assistant.delta", "text": "Looking <now>"},
+				},
+				"limited":      true,
+				"historyState": map[string]any{"pendingTurn": map[string]string{"text": "Later"}, "activeTurnStarted": "2026-01-12T11:11:00Z"},
+			})
 		default:
 			t.Errorf("unexpected request %s", r.URL)
 		}
@@ -153,12 +122,16 @@ func TestKelosPrivateSnapshot(t *testing.T) {
 		t.Fatal("lost selection during sign-in")
 	}
 	cookie := login.Result().Cookies()[0]
-	resp := sessionRequest(h, "GET", "/kelos?namespace=other", nil, cookie, "")
+	overview := sessionRequest(h, "GET", "/kelos?namespace=other", nil, cookie, "")
+	if lists.Load() != 1 || histories.Load() != 0 || strings.Contains(overview.Body.String(), "Recent messages") || !strings.Contains(overview.Body.String(), "4 Sessions") {
+		t.Fatal("overview must only load summaries")
+	}
+	resp := sessionRequest(h, "GET", target, nil, cookie, "")
 	if resp.Code != 200 || resp.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("dashboard status %d", resp.Code)
 	}
 	body := resp.Body.String()
-	for _, want := range []string{"Waiting for input", "Working", "Idle", "Suspended", "Shared PR #12", "https://github.com/example/project/pull/12", "Kelos Pod docs-0", "Agora × 2 · unverified", "Read &amp; review\n&lt;script&gt;", "12 Jan, 11:10 UTC", "Looking &lt;now&gt;", "Earlier", "Later", "Turn started"} {
+	for _, want := range []string{"Waiting for input", "Working", "Idle", "Suspended", "Shared PR #12", "https://github.com/example/project/pull/12", "Kelos Pod docs-0", "Agora · unverified", "Recent history only", "Read &amp; review\n&lt;script&gt;", "12 Jan, 11:10 UTC", "Looking &lt;now&gt;", "Earlier", "Later", "Turn started"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}
@@ -166,26 +139,21 @@ func TestKelosPrivateSnapshot(t *testing.T) {
 	if strings.Count(body, "Shared PR #12") != 1 || strings.Index(body, "Looking") > strings.Index(body, "Earlier") {
 		t.Error("wrong association or page order")
 	}
-	for _, bad := range []string{"console-secret", "private", "agora-message", "javascript:", "<script>", "live event", `data-action="suspend"`} {
+	for _, bad := range []string{"console-secret", "private", "agora-message", "javascript:", "<script>", "k-compose", "data-uid", `data-action="suspend"`} {
 		if strings.Contains(body, bad) {
 			t.Errorf("exposed %q", bad)
 		}
 	}
-	select {
-	case <-closed:
-	case <-time.After(6 * time.Second):
-		t.Fatal("bridge did not close")
-	}
 	for _, name := range []string{"docs", "missing", "..%2Fadmin"} {
 		sessionRequest(h, "GET", "/kelos?session="+name, nil, cookie, "")
 	}
-	if sessionRequest(h, "POST", "/kelos/editor/suspend", nil, cookie, "").Code != 404 || connections.Load() != 1 {
+	if histories.Load() != 1 {
 		t.Fatal("unexpected control or connection")
 	}
 }
 
 func TestKelosSessionLinks(t *testing.T) {
-	h := kelosDashboard(t, false, func(w http.ResponseWriter, r *http.Request) {
+	h := kelosDashboard(t, KelosConfig{}, func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `[
 			{"name":"edit.v1","displayName":"Draft","namespace":"sample","phase":"Suspended","consoleURL":"https://untrusted.example","pullRequest":{"url":"https://github.com/example/project/pull/42/"}},
 			{"name":"review","namespace":"sample","phase":"Pending","pullRequest":{"url":"https://github.com.untrusted.example/example/project/pull/42"}},
@@ -198,7 +166,7 @@ func TestKelosSessionLinks(t *testing.T) {
 	h.ServeHTTP(res, req)
 	body := res.Body.String()
 	for link, count := range map[string]int{
-		"/kelos?session=review": 1,
+		"/kelos?session=review#detail":                             1,
 		"https://kelos.example/namespaces/sample/sessions/edit.v1": 2,
 		"https://kelos.example/namespaces/sample/sessions/review":  1,
 		"https://kelos.example/namespaces/sample/sessions/docs":    1,
@@ -216,64 +184,47 @@ func TestKelosSessionLinks(t *testing.T) {
 	}
 }
 
-func TestKelosManagement(t *testing.T) {
-	var writes atomic.Int32
-	h := kelosDashboard(t, true, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "GET" && r.URL.RequestURI() == "/api/sessions?namespace=sample" {
-			io.WriteString(w, kelosList)
-			return
+func TestKelosReadOnly(t *testing.T) {
+	for _, value := range []string{"false", "true"} {
+		dec := json.NewDecoder(strings.NewReader(`{"origin":"https://console.example","public_origin":"https://public.example","namespace":"sample","manage":` + value + `}`))
+		dec.DisallowUnknownFields()
+		var cfg KelosConfig
+		if err := dec.Decode(&cfg); err != nil {
+			t.Fatal(err)
 		}
-		writes.Add(1)
-		body, _ := io.ReadAll(r.Body)
-		if r.Method != "POST" {
-			t.Errorf("unexpected method %s", r.Method)
-		}
-		switch r.URL.RequestURI() {
-		case "/api/sessions/sample/editor/messages":
-			var data map[string]any
-			if json.Unmarshal(body, &data) != nil || len(data) != 1 || data["text"] != "Hello" {
-				t.Errorf("message %s", body)
-			}
-			w.WriteHeader(202)
-			io.WriteString(w, `{"requestId":"receipt","status":"accepted"}`)
-		case "/api/sessions/sample/editor/suspend", "/api/sessions/sample/docs/resume":
-			if len(body) != 0 {
-				t.Errorf("unexpected payload %s", body)
-			}
-			w.WriteHeader(202)
-		default:
-			t.Errorf("unexpected URL %s", r.URL)
-		}
-	})
-	for _, tc := range []struct {
-		path, body, origin, password string
-		status                       int
-	}{
-		{"editor/messages", `{"uid":"b","text":"Hello"}`, "", "wrong", 401},
-		{"editor/suspend", `{"uid":"b"}`, "https://other.example", "password", 403},
-		{"editor/reset", `{"uid":"b"}`, "", "password", 404},
-		{"editor/messages", `{"uid":"b","text":" "}`, "", "password", 400},
-		{"editor/messages", `{"uid":"b","text":"Hello","immediate":true}`, "", "password", 400},
-		{"editor/suspend", `{"uid":"replaced"}`, "", "password", 409},
-		{"docs/messages", `{"uid":"c","text":"Hello"}`, "", "password", 409},
-		{"editor/messages", `{"uid":"b","text":"Hello"}`, "", "password", 202},
-		{"editor/suspend", `{"uid":"b"}`, "", "password", 202},
-		{"docs/resume", `{"uid":"c"}`, "", "password", 202},
-	} {
-		r := httptest.NewRequest("POST", "/kelos/"+tc.path, strings.NewReader(tc.body))
-		r.SetBasicAuth("aloop", tc.password)
-		r.Header.Set("Content-Type", "application/json")
-		if tc.origin != "" {
-			r.Header.Set("Origin", tc.origin)
-		}
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		if w.Code != tc.status {
-			t.Errorf("%s got %d, want %d", tc.path, w.Code, tc.status)
+		if _, err := NewKelos(cfg, "console-secret"); (err != nil) != (value == "true") {
+			t.Errorf("manage=%s: %v", value, err)
 		}
 	}
-	if writes.Load() != 3 {
-		t.Fatalf("got %d writes", writes.Load())
+	h := kelosDashboard(t, KelosConfig{}, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.RequestURI() != "/api/sessions?namespace=sample" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL)
+		}
+		io.WriteString(w, kelosList)
+	})
+	for _, path := range []string{"editor/messages", "editor/suspend", "docs/resume", "editor/read"} {
+		r := httptest.NewRequest("POST", "/kelos/"+path, strings.NewReader(`{"uid":"b","text":"Hello"}`))
+		r.SetBasicAuth("aloop", "password")
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusNotFound {
+			t.Errorf("%s got %d", path, w.Code)
+		}
+	}
+	for _, target := range []string{"/kelos?manage=true", "/kelos?session=docs&manage=true", "/assets/kelos.js"} {
+		r := httptest.NewRequest("GET", target, nil)
+		r.SetBasicAuth("aloop", "password")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Fatalf("%s status %d", target, w.Code)
+		}
+		for _, bad := range []string{"data-action=", "k-compose", "fetch(", "Resume</button>", "Suspend</button>", "Send</button>"} {
+			if strings.Contains(w.Body.String(), bad) {
+				t.Errorf("%s contains %q", target, bad)
+			}
+		}
 	}
 }
 
@@ -295,9 +246,9 @@ func TestKelosUpstreamFailures(t *testing.T) {
 		{`[{"namespace":"other","name":"secret"}]`, "Sessions unavailable"},
 		{`[{"namespace":"sample","name":"../secret"}]`, "Sessions unavailable"},
 		{"redirect", "Sessions unavailable"},
-		{kelosList, "Could not load all messages"},
+		{kelosList, "Messages unavailable"},
 	} {
-		h := kelosDashboard(t, false, func(w http.ResponseWriter, r *http.Request) {
+		h := kelosDashboard(t, KelosConfig{}, func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/api/sessions":
 				if tc.list == "redirect" {
@@ -305,13 +256,13 @@ func TestKelosUpstreamFailures(t *testing.T) {
 					return
 				}
 				io.WriteString(w, tc.list)
-			case "/api/sessions/sample/editor/connect":
-				http.Error(w, "secret", 403)
+			case "/api/sessions/sample/editor/history":
+				http.Error(w, "secret", 404)
 			default:
 				t.Errorf("unexpected request %s", r.URL)
 			}
 		})
-		req := httptest.NewRequest("GET", "/kelos", nil)
+		req := httptest.NewRequest("GET", "/kelos?session=editor", nil)
 		req.SetBasicAuth("aloop", "password")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
@@ -410,5 +361,49 @@ func TestKelosCanceledRequest(t *testing.T) {
 	}
 	if _, err := k.history(ctx, kelosSession{Name: "editor"}); err != context.Canceled {
 		t.Fatalf("canceled history: %v", err)
+	}
+}
+
+func TestKelosSessionUsage(t *testing.T) {
+	h := kelosDashboard(t, KelosConfig{}, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `[
+   {"namespace":"sample","name":"small","usage":{"costUSD":"0.000125000","inputTokens":123,"outputTokens":0}},
+   {"namespace":"sample","name":"free","usage":{"costUSD":"0","outputTokens":17}},
+   {"namespace":"sample","name":"codex","usage":{"inputTokens":0}},
+   {"namespace":"sample","name":"absent"},
+   {"namespace":"sample","name":"partial","usage":{"costUSD":"125m","inputTokens":-5,"outputTokens":89}},
+   {"namespace":"sample","name":"invalid","usage":{"costUSD":1,"inputTokens":"bad"}}
+  ]`)
+	})
+	req := httptest.NewRequest("GET", "/kelos", nil)
+	req.SetBasicAuth("aloop", "password")
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	body := res.Body.String()
+	for _, want := range []string{"$0.000125</strong>", "$0.00</strong>", "123 in · 0 out", "17 out", "0 in", "89 out"} {
+		if strings.Count(body, want) != 1 {
+			t.Errorf("expected exactly one %q", want)
+		}
+	}
+	if strings.Count(body, "Cost unavailable") != 4 || strings.Contains(body, "-5 in") {
+		t.Error("incorrect usage for missing or invalid counters")
+	}
+}
+
+func TestKelosHistoryLimits(t *testing.T) {
+	for _, response := range []string{
+		`{"events":[]}`, `{"limited":false,"historyState":{}}`,
+		`{"events":[],"limited":false,"historyState":{}}` + strings.Repeat(" ", 1<<20),
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, response) }))
+		k, err := NewKelos(KelosConfig{Origin: server.URL, PublicOrigin: "https://site.example", Namespace: "sample"}, "token")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = k.history(t.Context(), kelosSession{Name: "editor"})
+		server.Close()
+		if err == nil {
+			t.Error("accepted incomplete or oversized history")
+		}
 	}
 }

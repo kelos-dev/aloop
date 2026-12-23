@@ -318,6 +318,12 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 			defer web.Artifacts.Close()
 		}
 		if k := cfg.KelosDashboard; k != nil {
+			if k.MessageCountsOrigin != "" {
+				k.MessageCountsToken = os.Getenv("ALOOP_KELOS_MESSAGE_COUNTS_TOKEN")
+				if k.MessageCountsToken != "" && k.MessageCountsToken == os.Getenv("AGORA_TOKEN") {
+					return errors.New("Kelos message counts require a dedicated token distinct from the Agora mailbox token")
+				}
+			}
 			web.Kelos, err = console.NewKelos(*k, os.Getenv("ALOOP_KELOS_CONSOLE_TOKEN"))
 			if err != nil {
 				return err
