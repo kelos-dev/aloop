@@ -95,6 +95,9 @@ func (a dashboardAuth) status(w http.ResponseWriter, r *http.Request) int {
 func signInTarget(raw string) *url.URL {
 	u, err := url.Parse(raw)
 	if err == nil && u.Scheme == "" && u.Host == "" {
+		if u.Path == "/merged-prs" {
+			return &url.URL{Path: u.Path, RawQuery: u.Query().Encode()}
+		}
 		if id, ok := strings.CutPrefix(u.Path, "/artifacts/"); ok && artifactID.MatchString(id) {
 			return &url.URL{Path: u.Path}
 		}

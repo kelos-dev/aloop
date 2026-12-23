@@ -49,6 +49,7 @@ type config struct {
 	DailyAt           string      `json:"daily_at"`
 	WebPushContact    string      `json:"web_push_contact"`
 	WebListen         string      `json:"web_listen"`
+	MergedPRs         []string    `json:"merged_prs,omitempty"`
 
 	MCP       *mcpConfig      `json:"mcp,omitempty"`
 	Artifacts *artifactConfig `json:"artifacts,omitempty"`
@@ -291,6 +292,9 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 	if cfg.Artifacts != nil && cfg.WebListen == "" {
 		return errors.New("artifacts require web_listen")
 	}
+	if cfg.MergedPRs != nil && cfg.WebListen == "" {
+		return errors.New("merged_prs requires web_listen")
+	}
 	if cfg.WebListen != "" {
 		var push *console.BrowserPush
 		if cfg.WebPushContact != "" && password != "" {
@@ -300,6 +304,12 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 			}
 		}
 		web := console.Config{Location: zone, ChatSchedules: true, Password: password, BrowserPush: push, Memory: agent.MemorySnapshot}
+		if cfg.MergedPRs != nil {
+			web.MergedPRs, err = console.NewMergedPRs(cfg.MergedPRs, os.Getenv("ALOOP_MERGED_PRS_TOKEN"), http.DefaultTransport)
+			if err != nil {
+				return err
+			}
+		}
 		if a := cfg.Artifacts; a != nil {
 			web.Artifacts, err = console.OpenArtifacts(cfg.Inbox+".artifacts", artifactToken, a.Origins)
 			if err != nil {

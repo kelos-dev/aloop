@@ -53,6 +53,8 @@ type view struct {
 	Google                                        *aloop.InteractiveMessage
 	GoogleMessage                                 string
 	OpenConnections, ShowFacts                    bool
+	MergedPRsEnabled                              bool
+	MergedPRs                                     *mergeView
 }
 
 // Config controls the console served at the root of an HTTP server.
@@ -71,6 +73,8 @@ type Config struct {
 	Kelos *Kelos
 	// Artifacts enables private artifact viewing and the publisher API.
 	Artifacts *Artifacts
+	// MergedPRs enables private GitHub merge activity.
+	MergedPRs *MergedPRs
 	// Memory enables the private, read-only Memory page for the current profile.
 	Memory func() (aloop.MemorySnapshot, error)
 	// RetryInitialLearning queues a partial or failed review for the current profile.
@@ -91,6 +95,9 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 	}
 	if cfg.Location == nil {
 		cfg.Location = time.UTC
+	}
+	if cfg.MergedPRs != nil && (cfg.Password == "" || cfg.Password == cfg.MergedPRs.token) {
+		return nil, errors.New("merged PRs require a dashboard password distinct from the GitHub token")
 	}
 	if cfg.BrowserPush != nil && cfg.BrowserPush.inbox != inbox {
 		return nil, errors.New("browser push must use the console inbox")
@@ -164,8 +171,12 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 		if strings.HasPrefix(v.Path, "/artifacts/") {
 			v.Title = "Artifact"
 		}
+		if v.Path == "/merged-prs" {
+			v.Title = "Merged PRs"
+		}
 		var err error
 		if !v.Locked {
+			v.MergedPRsEnabled = cfg.MergedPRs != nil && (v.SignedIn || v.Path != "/")
 			if cfg.Memory != nil && (v.Path == "/memory" || v.Path == "/chat") {
 				v.Memory, err = cfg.Memory()
 				if err != nil {
@@ -209,6 +220,11 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 					v.PushPublicKey = cfg.BrowserPush.options.VAPIDPublicKey
 				}
 				v.Messages, err = inbox.RecentNotifications(30)
+			} else if v.Path == "/merged-prs" {
+				activity := cfg.MergedPRs.view(r.Context(), r.URL.Query(), now)
+				v.MergedPRs = &activity
+				v.Time = activity.AsOf.Format("15:04:05 MST")
+				v.Path = activity.URL
 			} else if v.Path != "/memory" {
 				var status aloop.InboxStatus
 				status, err = inbox.Status()
@@ -234,6 +250,9 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 		render(w, r, &chatDraft{Request: r.PostForm.Get("request"), Message: r.PostForm.Get("message"), Reply: r.PostForm.Get("reply")})
 	})
 	pages := []string{"GET /{$}", "GET /inbox", "GET /notifications", "GET /chat", "GET /preferences", "GET /login"}
+	if cfg.MergedPRs != nil {
+		pages = append(pages, "GET /merged-prs")
+	}
 	if cfg.Memory != nil {
 		pages = append(pages, "GET /memory")
 	}
