@@ -235,6 +235,24 @@ For safe retries, include a unique `Idempotency-Key` header on either publicatio
 
 Uploads are immutable. Publish a replacement to get a new link. DELETE returns 204 and revokes future reads for either type. It cannot recall content already loaded. A missing or invalid publisher token returns 401. Invalid uploads and unknown origins return 400. Uploads exceeding ten seconds return 408, oversized uploads return 413 and a full store returns 507. Up to eight transfers run at a time. Requests waiting longer than three seconds for a slot return 503.
 
+## Merged PRs
+
+Sign in to the web dashboard and open **Merged PRs** for all authors in the configured repositories. Choose a repository to narrow the list. **Daily** shows seven local dates through today. **Weekly** shows seven Monday-start weeks through today. Use the arrows for earlier or later periods, up to 14 weeks of history. Select a bar to jump to that period. The newest merges appear first, 30 per page.
+
+To enable the tab, add these fields to `aloop.json` and run in continuous mode. Omit `merged_prs` to leave the tab, route and GitHub reads disabled.
+
+```json
+{
+  "web_listen": "127.0.0.1:8080",
+  "timezone": "Asia/Seoul",
+  "merged_prs": ["kelos-dev/kelos", "kelos-dev/aloop", "kelos-dev/open-actions"]
+}
+```
+
+Set `ALOOP_WEB_PASSWORD` and supply `ALOOP_MERGED_PRS_TOKEN` to the server as a separate [fine-grained GitHub personal access token](https://docs.github.com/en/graphql/guides/forming-calls-with-graphql#authenticating-with-a-personal-access-token). Use an existing token limited to the selected repositories with **Pull requests** read-only access. Keep secrets out of JSON. Do not use a classic token or grant write access. Anyone signed in to this dashboard can see the configured repositories and PR details. The public overview and MCP expose no merge activity.
+
+The server reads up to five distinct repositories directly from GitHub.com. It pages through merged PRs in descending update order until it covers the requested dates. Only GitHub’s [`mergedAt`](https://docs.github.com/en/graphql/reference/pulls#pullrequest) determines the group and local time. The server caches pages in memory for three minutes and extends the cache on demand. Reads stop after 12 pages of 100 per repository or 10 seconds per view. Busy repositories, changing pages, access issues and GitHub rate limits can leave results incomplete. A warning identifies affected repositories, ≥ marks minimum counts and a dash means the count is unknown. Try a more recent period or refresh after the cache or rate limit expires.
+
 ## Browser notifications
 
 On the private **Notifications** page, choose **Enable notifications** and allow the browser prompt. Each subscribed device receives new agent alerts and chat replies even when the dashboard tab is closed. The system notification shows a generic message. Tap it to open the conversation in private chat. Choose **Disable notifications** to turn them off for that browser.

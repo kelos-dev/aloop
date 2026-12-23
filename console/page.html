@@ -7,6 +7,7 @@
   <link rel="manifest" href="/assets/aloop.webmanifest">
   <link rel="icon" href="/assets/mark.png">
   <link rel="stylesheet" href="/assets/dashboard.css">
+  {{if .MergedPRs}}<link rel="stylesheet" href="/assets/merged-prs.css">{{end}}
   {{if and (eq .Path "/chat") (not .Locked)}}<script defer src="/assets/chat.js?v={{.ChatScriptVersion}}"></script>{{end}}
   {{if and (eq .Path "/memory") .Memory.Initial .Memory.Initial.FinishedAt.IsZero}}<script defer src="/assets/learning.js"></script>{{end}}
   {{if .PushPublicKey}}<script defer src="/assets/browser-notifications.js"></script>{{end}}
@@ -20,6 +21,7 @@
     <a href="/inbox" {{if eq .Path "/inbox"}}aria-current="page"{{end}}><i aria-hidden="true" class="icon inbox"></i>Signal inbox</a>
     <a href="/chat" {{if eq .Path "/chat"}}aria-current="page"{{end}}><i aria-hidden="true" class="icon chat"></i>Chat</a>
     <a href="/notifications" {{if eq .Path "/notifications"}}aria-current="page"{{end}}><i aria-hidden="true" class="icon bell"></i>Notifications</a>
+    {{if .MergedPRsEnabled}}<a href="/merged-prs" {{if .MergedPRs}}aria-current="page"{{end}}>{{template "merge-icon"}}Merged PRs</a>{{end}}
     {{if .MemoryConfigured}}<a href="/memory" {{if eq .Path "/memory"}}aria-current="page"{{end}}><svg aria-hidden="true" class="icon" width="1em" height="1em" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M4 3.5A1.5 1.5 0 0 1 5.5 2h9A1.5 1.5 0 0 1 16 3.5V18l-6-4-6 4z"/></svg>Memory</a>{{end}}
     <a href="/preferences" {{if eq .Path "/preferences"}}aria-current="page"{{end}}><i aria-hidden="true" class="icon check"></i>Agent preferences</a>
   </nav>
@@ -106,6 +108,8 @@
           <div class="empty"><h2>No saved facts yet</h2>{{if .Memory.Enabled}}<p>Facts aloop learns from your chats and connected sources will appear here.</p>{{end}}</div>
         {{end}}
       </section>
+    {{else if .MergedPRs}}
+      {{template "merged-prs" .MergedPRs}}
     {{else if eq .Path "/preferences"}}
       <section class="panel preferences" aria-label="Saved preferences">
         {{if .Preferences}}<ul>{{range .Preferences}}<li>{{.Text}}</li>{{end}}</ul>{{else}}<p>No saved preferences yet.</p>{{end}}
@@ -204,4 +208,78 @@
   {{range .}}
     <label><input type="checkbox" name="{{.ID}}"{{if or .Required .Checked}} checked{{end}}{{if .Required}} disabled{{end}}> {{.Label}}<small>{{if .Required}}Required{{else}}Optional{{end}}</small></label>
   {{end}}
+{{end}}
+
+{{define "merge-icon"}}<svg aria-hidden="true" class="icon" width="1em" height="1em" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65"><circle cx="5" cy="4" r="2"/><circle cx="5" cy="16" r="2"/><circle cx="15" cy="12" r="2"/><path d="M5 6v8m0-9c0 4 4 7 8 7"/></svg>{{end}}
+
+{{define "merged-prs"}}
+<div class="merges">
+  <div class="merge-controls">
+    <div class="filters" role="group" aria-label="Group pull requests">
+      <a href="{{.DailyURL}}" {{if not .Weekly}}aria-current="true"{{end}}>Daily</a>
+      <a href="{{.WeeklyURL}}" {{if .Weekly}}aria-current="true"{{end}}>Weekly</a>
+    </div>
+    <div class="merge-range">
+      {{if .Earlier}}<a href="{{.Earlier}}" aria-label="Earlier {{if .Weekly}}weeks{{else}}days{{end}}"><i class="icon right" aria-hidden="true"></i></a>{{else}}<span aria-hidden="true"><i class="icon right"></i></span>{{end}}
+      <strong>{{.Range}}</strong>
+      {{if .Later}}<a href="{{.Later}}" aria-label="Later {{if .Weekly}}weeks{{else}}days{{end}}"><i class="icon right" aria-hidden="true"></i></a>{{else}}<span aria-hidden="true"><i class="icon right"></i></span>{{end}}
+    </div>
+    {{if .Latest}}<a class="merge-latest" href="{{.Latest}}">Latest</a>{{end}}
+  </div>
+  <div class="merge-repos" role="group" aria-label="Filter by repository">
+    {{range .Filters}}<a href="{{.URL}}" {{if .Selected}}aria-current="true"{{end}}>{{.Label}}</a>{{end}}
+  </div>
+  {{if .Warnings}}
+    <div class="merge-warning" role="status">
+      <strong>{{if .Total}}Partial results · Counts are lower bounds.{{else}}Merge activity unavailable{{end}}</strong>
+      {{range .Warnings}}<p>{{.}}</p>{{end}}
+    </div>
+  {{end}}
+  {{if or .Total (not .Warnings)}}
+    <section class="panel merge-summary" aria-label="Merge activity">
+      <div class="merge-totals">
+        <div><strong>{{if .Warnings}}≥{{end}}{{.Total}}</strong><span>Merged PRs</span></div>
+        <div><strong>{{if .Warnings}}≥{{end}}{{.Authors}}</strong><span>Authors</span></div>
+        <p><i aria-hidden="true" class="icon clock"></i>{{.Zone}}</p>
+      </div>
+      <div class="merge-chart" role="group" aria-label="{{if .Weekly}}Weeks starting Monday{{else}}Merges by day{{end}}">
+        {{range .Bars}}
+          {{if .URL}}
+            <a href="{{.URL}}" aria-label="{{.Label}}, {{if $.Warnings}}at least {{end}}{{.Count}} merged">
+              <b>{{if $.Warnings}}≥{{end}}{{.Count}}</b>
+              <svg aria-hidden="true" viewBox="0 0 36 80" width="36" height="80" preserveAspectRatio="none"><rect width="36" height="{{.Height}}" rx="4" fill="currentColor"/></svg>
+              <span>{{.Tick}}</span>
+            </a>
+          {{else}}<div><b>{{if $.Warnings}}—{{else}}0{{end}}</b><span>{{.Tick}}</span></div>{{end}}
+        {{end}}
+      </div>
+    </section>
+    <div id="results">
+      {{range .Groups}}
+        <section class="panel merge-list" aria-labelledby="{{.ID}}">
+          <header><h2 id="{{.ID}}" tabindex="-1">{{.Label}} <span class="tag">{{if $.Warnings}}≥{{end}}{{.Count}}</span></h2></header>
+          {{range .PRs}}
+            <article>
+              {{template "merge-icon"}}
+              <div>
+                <a href="https://github.com/{{.Repo}}/pull/{{.Number}}" rel="noreferrer"><span>#{{.Number}}</span> {{.Title}}</a>
+                <p>{{.Repo}} <span>·</span> {{if .Author.Login}}@{{.Author.Login}}{{else}}Unknown author{{end}}</p>
+              </div>
+              <time datetime="{{.MergedAt.Format "2006-01-02T15:04:05Z07:00"}}" title="{{.MergedAt.Format "Jan 2, 2006 15:04:05 -07:00"}}">{{if $.Weekly}}{{.MergedAt.Format "Jan 2 · "}}{{end}}{{.MergedAt.Format "15:04 MST"}}</time>
+            </article>
+          {{end}}
+        </section>
+      {{else}}
+        <section class="panel empty"><span class="empty-symbol">{{template "merge-icon"}}</span><h2>No PRs merged in this period</h2><p>Try another date range or repository.</p></section>
+      {{end}}
+    </div>
+    {{if gt .Pages 1}}
+      <div class="merge-pages" role="group" aria-label="Results pages">
+        {{if .Prev}}<a href="{{.Prev}}">Previous</a>{{end}}
+        <span>Page {{.Page}} of {{.Pages}}</span>
+        {{if .Next}}<a href="{{.Next}}">Next</a>{{end}}
+      </div>
+    {{end}}
+  {{end}}
+</div>
 {{end}}
