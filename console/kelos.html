@@ -1,0 +1,127 @@
+{{with .Kelos}}
+{{if .Sessions}}
+<div class="kelos">
+  <section class="panel k-sessions" aria-label="Sessions">
+    <header><h2>Sessions <span class="tag">{{len .Sessions}}{{if .More}}+{{end}}</span></h2></header>
+    <input type="search" placeholder="Filter sessions" aria-label="Filter sessions">
+    <div class="k-list">
+      {{if .Reporting}}<h3>Managers &amp; workers <small>· {{len .Sessions}} sessions</small></h3>{{end}}
+      <ul>{{range .Roots}}{{template "kelos-node" .}}{{end}}</ul>
+      <p hidden>No matching sessions</p>
+    </div>
+    {{if .More}}<small>Showing the 200 most recent sessions.</small>{{end}}
+  </section>
+  {{with .Selected}}
+  <div class="k-detail">
+    <section class="flow k-map" aria-labelledby="map-title">
+      <div class="k-row">
+        <h2 id="map-title"><i aria-hidden="true" class="icon diagram"></i> Session map</h2>
+        <span>Namespace · {{$.Kelos.Namespace}}</span>
+      </div>
+      {{if $.Kelos.MetadataUnavailable}}<p class="k-line" role="status">Reporting lines unavailable. Showing a flat session list.</p>{{end}}
+      {{if or .Manager .Workers .Issue}}
+      <div class="k-line">
+        {{if .Issue}}<span>{{.Issue}}</span>{{end}}
+        {{with .Managers}}<span>{{if eq (len .) 1}}Manager{{else}}Managers{{end}}</span>
+          {{range .}}<a href="/kelos?session={{.Name}}">{{.DisplayName}}</a> <span aria-hidden="true">→</span>{{end}}
+        {{end}}
+        <strong>{{.DisplayName}}</strong>
+        {{if .Workers}}<span aria-hidden="true">→</span> <span>Workers</span>{{range .Workers}} <a href="/kelos?session={{.Name}}">{{.DisplayName}}</a>{{end}}{{end}}
+      </div>
+      {{end}}
+      <div class="k-graph">
+        <div class="k-peers">
+          {{range $.Kelos.Edges}}
+          <a class="k-peer {{if .Deliveries}}k-delivery{{end}}" {{if .Deliveries}}aria-label="{{.Deliveries}} incoming Agora messages from {{.Label}} (unverified){{if .Session}}, open {{.Session}}{{else}}, show latest message{{end}}"{{end}} href="{{if .Session}}/kelos?session={{.Session}}{{else}}#message-{{.Message}}{{end}}">
+            <div class="k-row">
+              <strong><bdi>{{if and .Session .Deliveries}}{{.Session}}{{else}}{{.Label}}{{end}}</bdi></strong>
+              {{if .State}}<span class="k-state" data-state="{{.State}}">{{.State}}</span>{{end}}
+            </div>
+            {{if .Deliveries}}<span>Agora × {{.Deliveries}} · unverified</span>
+            {{else}}<span>Shared PR #{{$.Kelos.Selected.PR.Number}}</span>{{end}}
+          </a>
+          {{else}}<p>{{if $.Kelos.HistoryError}}No shared pull request{{else}}No connections in recent messages or pull requests{{end}}</p>{{end}}
+        </div>
+        <div class="k-focus">
+          <span class="k-state" data-state="{{.State}}">{{.State}}</span>
+          <h3>{{.DisplayName}}</h3>
+          {{if ne .Name .DisplayName}}<small>{{.Name}}</small>{{end}}
+          <span>{{.Provider}}{{if .Model}} · {{.Model}}{{end}}</span>
+          {{if .Branch}}<span><i class="icon split" aria-hidden="true"></i> {{.Branch}}</span>{{end}}
+          {{with .PR}}<div><a target="_blank" rel="noopener noreferrer" href="https://github.com/{{.Repo}}">{{.Repo}}</a>{{if .State}} · {{.State}}{{end}}</div>{{end}}
+          {{template "kelos-links" .}}
+        </div>
+      </div>
+      <div class="k-row k-timing">
+        {{if not .CreatedAt.IsZero}}<span>Created {{(.CreatedAt.In $.Location).Format "02 Jan, 15:04 MST"}}</span>{{end}}
+        {{if not .LastActivityAt.IsZero}}<span>Last activity {{(.LastActivityAt.In $.Location).Format "02 Jan, 15:04 MST"}}</span>{{end}}
+        {{with $.Kelos.History.Started}}{{if not .IsZero}}<span>Turn started {{(.In $.Location).Format "02 Jan, 15:04 MST"}}</span>{{end}}{{end}}
+      </div>
+    </section>
+    <section class="panel k-timeline" aria-label="Session messages" data-name="{{.Name}}" data-uid="{{.UID}}">
+      <header>
+        <h2>Messages</h2>
+        <div class="k-actions">
+          {{if $.Kelos.CanSuspend}}
+          <button data-action="suspend">Suspend</button>
+          <button class="k-primary" aria-controls="k-compose" aria-expanded="false">Message</button>
+          {{else if $.Kelos.CanResume}}
+          <button data-action="resume">Resume</button>
+          {{end}}
+        </div>
+      </header>
+      {{if eq .State "Waiting for input"}}<p class="k-input">Answer input requests in Kelos Console. Messages go to the main conversation.</p>{{end}}
+      {{if $.Kelos.CanSuspend}}
+      <form id="k-compose" class="compose" hidden method="post">
+        <label for="k-text">Message to {{.Name}}</label>
+        <textarea id="k-text" rows="3" required maxlength="4096"></textarea>
+        <div class="compose-actions"><small>Sent as a Console message</small><button>Send</button></div>
+      </form>
+      {{end}}
+      <p role="status"></p>
+      {{if $.Kelos.HistoryError}}<p role="alert">{{$.Kelos.HistoryError}}</p>{{end}}
+      {{if $.Kelos.History.Messages}}
+      <div class="k-caption">Newest first{{if $.Kelos.History.Limited}} · Recent history only{{end}}</div>
+      {{range $i,$m := $.Kelos.History.Messages}}
+        <article id="message-{{$i}}">
+          <div class="k-row">
+            {{if .Body}}<i aria-hidden="true" class="tile icon {{if .Handle}}diagram peach{{else if eq .Sender "Assistant"}}cpu lavender{{else}}chat mint{{end}}"></i>{{end}}
+            <strong><bdi>{{.Sender}}</bdi></strong>
+            {{if .Handle}}<span class="tag">Agora · unverified</span>{{end}}
+            {{if .Truncated}}<span class="tag">Truncated</span>{{end}}
+            {{if .Queued}}<span class="tag">Queued</span>{{end}}
+            {{if not .Time.IsZero}}<time>{{(.Time.In $.Location).Format "02 Jan, 15:04 MST"}}</time>{{end}}
+          </div>
+          {{if .Body}}<p dir="auto">{{.Body}}</p>{{end}}
+        </article>
+      {{end}}
+      {{else if not $.Kelos.HistoryError}}<p>No messages in recent history.</p>{{end}}
+    </section>
+  </div>
+  {{else}}<p class="panel empty" role="alert">{{.Error}}</p>{{end}}
+</div>
+{{else if .Error}}<section class="panel empty" role="alert"><h2>Sessions unavailable</h2><p>{{.Error}}</p></section>
+{{else}}<section class="panel empty"><h2>No sessions</h2><p>No Sessions found in {{.Namespace}}.</p></section>{{end}}
+{{end}}
+
+{{define "kelos-links"}}
+<div class="k-links">
+  <a href="{{.ConsoleURL}}" target="_blank" rel="noopener noreferrer" aria-label="Open {{.Name}} in Kelos Console">Console ↗</a>
+  {{with .PR}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer" aria-label="Open {{.Repo}} PR #{{.Number}} for {{$.Name}}">PR #{{.Number}} ↗</a>{{end}}
+</div>
+{{end}}
+
+{{define "kelos-node"}}
+<li>
+  <div class="k-item"{{with .PR}} data-pr="#{{.Number}}"{{end}}>
+    <a href="/kelos?session={{.Name}}" {{if .Current}}aria-current="true"{{end}} title="{{.Name}}">
+      <strong>{{.DisplayName}}{{if .Workers}} <span class="tag">{{len .Workers}} {{if eq (len .Workers) 1}}worker{{else}}workers{{end}}</span>{{end}}</strong>
+      <span class="k-state" data-state="{{.State}}">{{.State}}</span>
+      {{if not .LastActivityAt.IsZero}}<time title="{{.LastActivityAt.Format "02 Jan 2006, 15:04 MST"}}">{{.LastActivityAt.Format "02 Jan 15:04"}}</time>{{end}}
+      {{if .Issue}}<small>{{.Issue}}</small>{{end}}
+    </a>
+    {{template "kelos-links" .}}
+  </div>
+  {{if .Workers}}<ul aria-label="Workers of {{.DisplayName}}">{{range .Workers}}{{template "kelos-node" .}}{{end}}</ul>{{end}}
+</li>
+{{end}}

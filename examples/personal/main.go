@@ -35,6 +35,8 @@ type modelConfig struct {
 }
 
 type config struct {
+	KelosDashboard *console.KelosConfig `json:"kelos_dashboard,omitempty"`
+
 	AgoraURL          string      `json:"agora_url"`
 	GoogleRedirectURL string      `json:"google_redirect_url"`
 	Prompt            string      `json:"prompt"`
@@ -283,6 +285,9 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 	var listeners sync.WaitGroup
 	defer listeners.Wait()
 	defer cancel(nil)
+	if cfg.KelosDashboard != nil && cfg.WebListen == "" {
+		return errors.New("kelos_dashboard requires web_listen")
+	}
 	if cfg.Artifacts != nil && cfg.WebListen == "" {
 		return errors.New("artifacts require web_listen")
 	}
@@ -301,6 +306,12 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 				return err
 			}
 			defer web.Artifacts.Close()
+		}
+		if k := cfg.KelosDashboard; k != nil {
+			web.Kelos, err = console.NewKelos(*k, os.Getenv("ALOOP_KELOS_CONSOLE_TOKEN"))
+			if err != nil {
+				return err
+			}
 		}
 		if google != nil {
 			web.Google = google

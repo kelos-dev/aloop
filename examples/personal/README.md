@@ -153,6 +153,90 @@ The overview is public. To enable the personal views, supply `ALOOP_WEB_PASSWORD
 
 Select **Keep me signed in on this device** to stay signed in for 30 days, including after restarting the browser or aloop. With the checkbox cleared, the browser receives a session cookie valid for up to 12 hours. **Sign out** revokes the current device’s session. Changing the dashboard password invalidates existing sessions. If sign-in expires while composing a chat reply, the sign-in form keeps the message and sends it after authentication. HTTP clients can still use Basic authentication with username `aloop`. HTTPS reverse proxies should forward the original `Host` header so aloop can distinguish the public site from loopback HTTP development.
 
+### Kelos Sessions
+
+To add the **Kelos** tab, set `ALOOP_WEB_PASSWORD`, supply a separate `ALOOP_KELOS_CONSOLE_TOKEN` to the server and add these fields to `aloop.json` in continuous mode. Omit `kelos_dashboard` to disable the tab and its routes.
+
+```json
+{
+  "web_listen": "127.0.0.1:8080",
+  "kelos_dashboard": {
+    "origin": "https://console-api.example.org",
+    "public_origin": "https://console.example.org",
+    "namespace": "studio",
+    "manage": false
+  }
+}
+```
+
+Anyone with private dashboard access can read **all Session conversations in the configured namespace** that the Console makes available. Set both origins explicitly, even if the same hostname serves both roles. Use trusted HTTPS origins with no credentials, path, query or fragment.
+
+- `origin` is the server endpoint for Console HTTP and WebSocket calls. Numeric loopback HTTP is also supported here for local use. Aloop uses the Console static bearer protocol. Keep the token out of browser settings, prompts and model configuration.
+- `public_origin` is the HTTPS Console site that dashboard users can open in their browsers. It must serve the same cluster at `/namespaces/{namespace}/sessions/{name}`. Users sign in to Console separately. Aloop never falls back to the API origin for links.
+
+A Console static token grants the full authority of that Console even with `manage` off in Aloop. Use a dedicated namespace-restricted Console with limited service account permissions, or a trusted gateway that restricts the namespace, routes and WebSocket commands. Never supply a Kubernetes admin credential. A send-only credential and an interactive SSO login cannot list Sessions or read history.
+
+| Console operation | Use |
+| --- | --- |
+| `GET /api/sessions?namespace=studio` | List summaries and check the selected Session before an action |
+| WebSocket `/api/sessions/studio/{name}/connect` | Read projected history with `subscribe` and `history` |
+| `POST /api/sessions/studio/{name}/messages`, `/suspend`, `/resume` | Optional management only |
+
+- Open `/kelos` and select a Session or choose **Refresh** for a fresh snapshot. Aloop displays up to 200 recent Sessions from a list of at most 2 MiB. It opens a short exec-backed connection only for the selected ready Session, with at most two concurrent history connections, seven seconds and 1 MiB per snapshot. Browsing never requests a resume or marks notifications read. Console can acknowledge a previously requested resume on history completion.
+- Select a Session name to read its messages in Aloop. Each list entry and the selected Session have separate **Console** and **PR** links that open in new tabs. The PR link appears only for a valid GitHub pull request URL in the Console summary. These links work without reporting lines.
+- **Managers & workers** nests each worker under its immediate manager across Console sections. Select any level to see its chain of managers and direct workers. Enable the optional metadata lookup below to see the tree. Missing managers and circular references are labeled.
+- Amber arrows show incoming Agora deliveries in the displayed main conversation. Sender labels and delivery times can be forged. A matching Pod label offers a shortcut to a listed Session. Dashed lines connect Sessions sharing the same GitHub pull request URL. Repository links come from that URL.
+- The timeline shows up to 60 entries from up to three recent pages of 30 items each. Timestamps appear when supplied, typically on Agora deliveries and turn completions. Session status can include work in subsessions. Use Kelos Console for subsession conversations, attachments, tool output and structured input requests.
+- To let dashboard users send messages and suspend or resume Sessions, explicitly set `manage` to `true`. A message can trigger agent work. Suspension can interrupt it. Aloop checks the selected Session UID and state before posting to the name-based Console endpoint. If a request times out, refresh and verify the result before retrying. There is no automatic retry.
+
+#### Optional reporting lines
+
+The Console Session list provides Session UIDs. Its resource detail endpoint includes full YAML, so Aloop skips it. To display reporting lines, add a `metadata` object **inside** `kelos_dashboard` pointing to the Kubernetes API for the same cluster. Without it, Aloop uses only the Console and shows a flat list.
+
+```json
+{
+  "kelos_dashboard": {
+    "origin": "https://console-api.example.org",
+    "public_origin": "https://console.example.org",
+    "namespace": "studio",
+    "metadata": {
+      "origin": "https://kubernetes.default.svc",
+      "token_file": "/var/run/secrets/aloop/kelos-reader/token",
+      "ca_file": "/var/run/secrets/aloop/kelos-reader/ca.crt"
+    }
+  }
+}
+```
+
+Mount a dedicated projected service account token and the cluster CA read-only at the configured paths. Aloop reads the token for each snapshot to pick up rotation. The HTTPS origin must match the server certificate. Aloop validates the CA bundle at startup. Omit `ca_file` to use system trust roots. Keep the token separate from the Console credential.
+
+Bind a [Role in the configured namespace](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#rolebinding-and-clusterrolebinding) to that service account with only this rule.
+
+```yaml
+rules:
+  - apiGroups: ["kelos.dev"]
+    resources: ["sessions"]
+    verbs: ["list"]
+```
+
+**Permission boundary.** Kubernetes RBAC grants list access to entire Session objects. Protect the token accordingly. To enforce metadata-only access outside Aloop, use a trusted gateway that enforces the path and response format. Aloop requests only [PartialObjectMetadataList](https://kubernetes.io/docs/reference/using-api/api-concepts/#metadata-only-fetches) from `GET /apis/kelos.dev/v1alpha2/namespaces/{namespace}/sessions`. There is no full-object fallback. Kubernetes includes other annotations in metadata. Aloop retains only the worker UID and its `kelos.dev/manager-uid` value for the join. It never forwards metadata responses to the browser.
+
+Kelos does not populate this annotation automatically. If your provisioning tooling already sets it, no further change is needed. Otherwise, add `kelos.dev/manager-uid` to the worker's annotations with the **immediate manager's Session UID** from `metadata.uid` in the same namespace. For example, if the Content editor manages Design review, use the Content editor's UID on the Design review Session.
+
+```yaml
+metadata:
+  name: design-review
+  namespace: studio
+  annotations:
+    kelos.dev/manager-uid: "b890ab50-4e74-4faa-ac7c-296ed66d3c7a"
+```
+
+If the Content editor also reports to the Studio lead, set the Studio lead's UID on the Content editor Session. Without any annotations the list stays flat, even when metadata access succeeds.
+
+Aloop matches both UIDs to Console Sessions in the configured namespace. It ignores names, labels, messages and PRs for reporting lines. A recreated manager needs a fresh reference. A manager outside the 200 displayed Sessions appears as **Manager not shown**. Aloop never writes annotations.
+
+Each metadata lookup has a two-second deadline and a total budget of 4 MiB across up to four pages of 100 Sessions. A denied, incomplete or unsupported response leaves the dashboard usable with a flat list and a notice. This includes namespaces with more than 400 Sessions.
+
 ## Private web artifacts
 
 Enable this optional API to publish a small static site or a live view of a named HTTPS origin. A publisher can create and delete any artifact using a dedicated bearer token. Anyone signed in to this Aloop dashboard can open an artifact link. The link alone grants no access.

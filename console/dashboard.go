@@ -18,10 +18,10 @@ import (
 	"github.com/kelos-dev/aloop"
 )
 
-//go:embed page.html assets
+//go:embed page.html kelos.html assets
 var files embed.FS
 
-var page = template.Must(template.New("page.html").Funcs(template.FuncMap{"markdown": renderMarkdown}).ParseFS(files, "page.html"))
+var page = template.Must(template.New("page.html").Funcs(template.FuncMap{"markdown": renderMarkdown}).ParseFS(files, "page.html", "kelos.html"))
 
 type group struct {
 	Label, Icon string
@@ -29,6 +29,8 @@ type group struct {
 }
 
 type view struct {
+	KelosEnabled bool
+	Kelos        *kelosView
 	aloop.ChatPage
 	Quotes                                        map[string]string
 	Title, Path, Time, Date, Daily, Zone, Filter  string
@@ -65,6 +67,8 @@ type Config struct {
 	DailyAt     string
 	Google      GoogleConnection
 	BrowserPush *BrowserPush
+	// Kelos enables the private Session dashboard.
+	Kelos *Kelos
 	// Artifacts enables private artifact viewing and the publisher API.
 	Artifacts *Artifacts
 	// Memory enables the private, read-only Memory page for the current profile.
@@ -81,6 +85,9 @@ type Config struct {
 func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 	if inbox == nil {
 		return nil, errors.New("console requires an inbox")
+	}
+	if cfg.Kelos != nil && cfg.Password == "" {
+		return nil, errors.New("Kelos requires a dashboard password")
 	}
 	if cfg.Location == nil {
 		cfg.Location = time.UTC
@@ -116,6 +123,7 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; worker-src 'self'; manifest-src 'self'; connect-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'")
 		now := time.Now().In(cfg.Location)
 		v := view{
+			KelosEnabled:     cfg.Kelos != nil,
 			MemoryConfigured: cfg.Memory != nil, ChatSchedules: cfg.ChatSchedules && cfg.Password != "",
 			Path: r.URL.Path, Draft: draft, Date: now.Format("Mon, 02 Jan 2006"), Time: now.Format("15:04:05 MST"),
 			Daily: cfg.DailyAt, Zone: cfg.Location.String(), Location: cfg.Location, PrivateEnabled: cfg.Password != "",
@@ -152,7 +160,7 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 				v.ReturnTo = target.String()
 			}
 		}
-		v.Title = map[string]string{"/": "Overview", "/inbox": "Signal inbox", "/notifications": "Notifications", "/chat": "Chat", "/preferences": "Agent preferences", "/memory": "Memory"}[v.Path]
+		v.Title = map[string]string{"/": "Overview", "/inbox": "Signal inbox", "/notifications": "Notifications", "/chat": "Chat", "/preferences": "Agent preferences", "/memory": "Memory", "/kelos": "Kelos"}[v.Path]
 		if strings.HasPrefix(v.Path, "/artifacts/") {
 			v.Title = "Artifact"
 		}
@@ -192,6 +200,8 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 					http.NotFound(w, r)
 					return
 				}
+			} else if v.Path == "/kelos" {
+				v.Kelos = cfg.Kelos.view(r.Context(), r.URL.Query().Get("session"), cfg.Location)
 			} else if v.Path == "/preferences" {
 				v.Preferences, err = inbox.ActivePreferences()
 			} else if v.Path == "/notifications" {
@@ -226,6 +236,12 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 	pages := []string{"GET /{$}", "GET /inbox", "GET /notifications", "GET /chat", "GET /preferences", "GET /login"}
 	if cfg.Memory != nil {
 		pages = append(pages, "GET /memory")
+	}
+	if cfg.Kelos != nil {
+		pages = append(pages, "GET /kelos")
+		if cfg.Kelos.manage {
+			cfg.Kelos.register(mux, auth)
+		}
 	}
 	for _, pattern := range pages {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { render(w, r, nil) })
