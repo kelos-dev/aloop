@@ -99,7 +99,7 @@ func signInTarget(raw string) *url.URL {
 			return &url.URL{Path: u.Path}
 		}
 		switch u.Path {
-		case "/inbox", "/notifications", "/chat", "/preferences", "/memory":
+		case "/inbox", "/notifications", "/chat", "/preferences", "/memory", "/kelos":
 			query := u.Query()
 			target := &url.URL{Path: u.Path, RawQuery: query.Encode()}
 			if target.Path == "/chat" && query.Get("reply") != "" {

@@ -12,6 +12,7 @@ require (
 
 require (
 	github.com/SherClockHolmes/webpush-go v1.4.0 // indirect
+	github.com/coder/websocket v1.8.14 // indirect
 	github.com/golang-jwt/jwt/v5 v5.3.1 // indirect
 	github.com/yuin/goldmark v1.7.16 // indirect
 	go.etcd.io/bbolt v1.4.3 // indirect
