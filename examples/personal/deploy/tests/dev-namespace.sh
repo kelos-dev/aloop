@@ -40,8 +40,11 @@ enrollment_digest() {
     jq -er '.data | select(keys == ["token"]) | .token | select(length > 0)' | sha256sum
 }
 
-# The cluster-managed password must move even if GitHub supplies only the login.
-ALOOP_WEB_PASSWORD= bash deploy.sh aloop
+# Resume after source credential cleanup using the copied dashboard password.
+test -z "$("${target_k[@]}" get secret aloop-mcp --ignore-not-found -o name)"
+test -z "$("${source_k[@]}" get secret aloop-mcp-headers --ignore-not-found -o name)"
+"${source_k[@]}" delete secret aloop-credentials
+ALOOP_WEB_PASSWORD= ALOOP_MCP_NAMESPACE=default bash deploy.sh aloop
 enrollment=$(enrollment_digest aloop)
 test "$(enrollment_digest "$KELOS_NAMESPACE")" = "$enrollment"
 test "$("${target_k[@]}" get svc aloop -o jsonpath='{.spec.ports[0].nodePort}')" = 30086
@@ -55,6 +58,8 @@ test "$("${source_k[@]}" get pvc aloop-data -o jsonpath='{.metadata.uid}')" = "$
 test -z "$(kubectl get pods -A -l "aloop.kelos.dev/copy-source=$source_id" -o name)"
 
 bash deploy.sh aloop
+"${target_k[@]}" delete secret aloop-mcp
+"${source_k[@]}" delete secret aloop-mcp-headers
 test "$(enrollment_digest aloop)" = "$enrollment"
 test "$(enrollment_digest "$KELOS_NAMESPACE")" = "$enrollment"
 test "$("${target_k[@]}" exec deployment/aloop -- cat /var/lib/aloop/codex/auth.json)" = "$newer"

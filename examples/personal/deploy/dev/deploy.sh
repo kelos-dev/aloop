@@ -14,13 +14,34 @@ if [[ $namespace == aloop ]]; then
     original=$(kubectl -n default get deployment aloop --ignore-not-found -o name)
     if [[ -n $original ]]; then
       migrating=true
-      bash migrate-from-default.sh
     elif [[ -n $claim ]] && jq -e '.metadata.annotations["aloop.kelos.dev/copy-source"] and
         .metadata.annotations["aloop.kelos.dev/copy-complete"] != "true"' <<< "$claim" >/dev/null; then
       echo 'The source deployment is missing before the data copy completed' >&2
       exit 1
     fi
   fi
+fi
+
+if [[ -n ${ALOOP_MCP_NAMESPACE:-} ]]; then
+  # Keep the opt-in configuration out of subsequent runs from this checkout.
+  umask 077
+  directory=$(mktemp -d)
+  trap 'rm -rf "$directory"' EXIT
+  mkdir "$directory/dev"
+  cp *.sh *.yaml codex "$directory/dev/"
+  jq '.mcp = {public_origin: "https://dev-aloop.kelos.dev"} | .artifacts = {}' aloop.json > "$directory/dev/aloop.json"
+  cd "$directory/dev"
+  credentials_namespace=$namespace
+  if [[ $migrating == true ]]; then
+    # After the verified copy, cleanup can already have removed the source Secret.
+    copied=$(jq -r '.metadata.annotations["aloop.kelos.dev/copy-complete"] // empty' <<< "$claim")
+    if [[ $copied != true ]]; then credentials_namespace=default; fi
+  fi
+  bash prepare-mcp.sh "$namespace" "$ALOOP_MCP_NAMESPACE" "$credentials_namespace" "$directory"
+fi
+
+if [[ $migrating == true ]]; then
+  bash migrate-from-default.sh
 fi
 
 kustomize edit set namespace "$namespace"
@@ -31,6 +52,9 @@ bash prepare-credentials.sh "$namespace"
 kubectl -n "$namespace" apply -k .
 kubectl -n "$namespace" rollout status deployment/aloop --timeout=5m
 bash check-agora.sh "$namespace" >/dev/null
+if [[ -n ${ALOOP_MCP_NAMESPACE:-} ]]; then
+  bash provision-headers.sh "$namespace" "$ALOOP_MCP_NAMESPACE" "$directory/Authorization"
+fi
 
 if [[ $migrating == true ]]; then
   # Delete the old Deployment last so an interrupted cleanup resumes on the next rollout.
