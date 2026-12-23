@@ -70,6 +70,9 @@ jobs:
           test -z "$(kubectl -n aloop get deployment aloop --ignore-not-found -o name)"
           kubectl delete namespace aloop --timeout=2m
 
+          if ALOOP_WEB_PASSWORD= ALOOP_MCP_NAMESPACE=default bash deploy.sh aloop > "$RUNNER_TEMP/missing-password.log" 2>&1; then exit 1; fi
+          grep -Fq 'Session MCP requires ALOOP_WEB_PASSWORD' "$RUNNER_TEMP/missing-password.log"
+          test -z "$(kubectl -n aloop get secret aloop-mcp --ignore-not-found -o name)"
           bash deploy.sh default
           node_ip=$(kubectl get node kind-control-plane -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')
           url="http://$node_ip:30086"
@@ -84,4 +87,5 @@ jobs:
           kubectl exec deployment/aloop -- /etc/aloop/codex --version
           bash ../tests/dev-refresh.sh aloop
           bash ../tests/dev-agora.sh
+          bash ../tests/dev-mcp.sh "$url"
           curl -fsS -u aloop:test "$url/inbox" -o /dev/null

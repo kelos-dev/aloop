@@ -94,6 +94,9 @@ jobs:
         run: |
           [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           kustomize edit set image "ghcr.io/kelos-dev/aloop=ghcr.io/kelos-dev/aloop@$IMAGE_DIGEST"
+          if [[ "$ALOOP_NAMESPACE" == aloop ]]; then
+            export ALOOP_MCP_NAMESPACE=default
+          fi
           bash with-cluster.sh bash deploy.sh "$ALOOP_NAMESPACE"
       - name: Check the dev frontend
         if: steps.revision.outputs.current == 'true'

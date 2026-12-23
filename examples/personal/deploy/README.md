@@ -6,7 +6,7 @@ The first deployment needs the following setup.
 
 1. Make `DEV_CLUSTER_KUBECONFIG`, `CLOUDFLARE_ACCESS_CLIENT_ID`, and `CLOUDFLARE_ACCESS_CLIENT_SECRET` available to GitHub Actions in the `dev` environment. Use the same kubeconfig format and Cloudflare Access endpoint as Kelos.
 2. The deploy workflow creates the dedicated namespace `aloop`. Both deployment and token refresh use it. To use another existing namespace, set the GitHub `dev` environment variable `ALOOP_NAMESPACE`. The cluster needs to provision two 1 GiB volumes and pull `ghcr.io/kelos-dev/aloop`. For a private image, configure pull credentials on the namespace's default service account.
-3. Set the GitHub `dev` environment secret `CODEX_AUTH_JSON` to a Codex login file. To give the pod its own refreshable login, sign in with `CODEX_HOME="$dev_codex_home" codex login -c 'cli_auth_credentials_store="file"'` using a separate directory, then run `gh secret set CODEX_AUTH_JSON --env dev < "$dev_codex_home/auth.json"`. Optionally set `ALOOP_WEB_PASSWORD` for private views. The workflow applies each supplied key to the Kubernetes secret `aloop-credentials`. If you leave the GitHub password unset, you can manage `ALOOP_WEB_PASSWORD` directly in the Kubernetes Secret. Redeploy after replacing the login or password.
+3. Set the GitHub `dev` environment secret `CODEX_AUTH_JSON` to a Codex login file. To give the pod its own refreshable login, sign in with `CODEX_HOME="$dev_codex_home" codex login -c 'cli_auth_credentials_store="file"'` using a separate directory, then run `gh secret set CODEX_AUTH_JSON --env dev < "$dev_codex_home/auth.json"`. Set `ALOOP_WEB_PASSWORD` for private views. [Session MCP in dev](#session-mcp-in-dev) requires this password. The workflow applies each supplied key to the Kubernetes secret `aloop-credentials`. If you leave the GitHub password unset, you can manage `ALOOP_WEB_PASSWORD` directly in the Kubernetes Secret. Redeploy after replacing the login or password.
 4. Include `kelos-dev/aloop` in the `kelos-secret-manager` GitHub App installation and make `KELOS_SECRET_MANAGER_APP_ID` and `KELOS_SECRET_MANAGER_PRIVATE_KEY` available to the `dev` workflow. It requests an installation token scoped to aloop with **Environments: write** permission.
 
 Decisions triage and the Codex worker share a writable Codex home on the persistent volume. The pod keeps CLI credential refreshes across restarts and imports a replacement login when the supplied file changes. It reads mail delivered to `/var/lib/aloop/Maildir` and starts the inbox digest at 09:00 KST by default. [Manage schedules in Chat](../README.md#scheduled-notifications) to move, cancel or restore it. Redeploying preserves these choices. The same volume stores the inbox database and notifications. Read notifications with `kubectl -n aloop logs deployment/aloop`, substituting your namespace if needed. [Dev agent configuration](dev/aloop.json)
@@ -18,6 +18,50 @@ When moving an existing dev agent from `default` to `aloop`, the first deploy pa
 A redeploy with the mirrored secret preserves any newer login on the volume. An empty Codex home restores the matching recovery copy. To switch accounts or recover a revoked login, replace `CODEX_AUTH_JSON` in GitHub and redeploy before refreshing.
 
 The dev hostname forwards to NodePort `30086` on Service `aloop`, which sends HTTP to the agent on port `8080`. The deployment workflow checks the public overview after rollout. [Dev dashboard](https://dev-aloop.kelos.dev/)
+
+## Session MCP in dev
+
+**Deploy to Dev** explicitly sets `ALOOP_MCP_NAMESPACE=default` when deploying
+Aloop in `aloop`. This enables [Streamable HTTP](../MCP.md) at
+`https://dev-aloop.kelos.dev/mcp` and [private static sites](../README.md#private-web-artifacts).
+Discovery offers only `notify_owner` and `publish_site`. Dev supplies neither
+shared context nor proxy origins. Keep personal data and credentials out of
+messages and files. Viewer links require dashboard sign-in.
+
+1. Configure the dashboard password as above. The HTTPS gateway must forward
+   Authorization, MCP headers, Host and Fetch Metadata. Disable caching and
+   redact credentials in logs. Send MCP requests without an Origin or query.
+2. Let **Deploy to Dev** build the image and roll out Aloop. It creates or reuses
+   the Secret `aloop/aloop-mcp` with two independent random 32-byte tokens
+   encoded as lowercase hex and the destination `namespace`. Only Aloop gets
+   both `ALOOP_MCP_TOKEN` and `ALOOP_ARTIFACT_TOKEN`. The latter authenticates
+   the publisher API. Neither needs a GitHub secret. An incomplete pair, a
+   destination mismatch or reuse of the password stops deployment.
+3. After rollout the workflow checks tool discovery inside the pod, then writes
+   `default/aloop-mcp-headers`. Its sole key is `Authorization`, with `Bearer `
+   followed by the exact MCP token without a newline. The workflow takes
+   ownership of this key even for a manually created Secret. Stop any other
+   writer first. Kelos turns every key into a header. Never reference the
+   server Secret from a Session.
+4. Once the [Kelos AgentConfig](https://github.com/kelos-dev/kelos/blob/main/self-development/README.md#optional-aloop-mcp)
+   and header are available in `default`, opt in with `cs --aloop NAME`.
+   Verify discovery without sending a notification or publishing.
+
+Opt-in controls which Sessions the helper configures. Anyone able to read
+Secrets or create workloads in `default` may obtain the bearer. All holders
+can notify the owner and publish sites. Protect worker configuration,
+volumes and Pod specs. No additional RBAC grants are required by Sessions.
+
+For rotation, detach the AgentConfig from affected Sessions, delete
+`aloop/aloop-mcp` and rerun **Deploy to Dev**. The Secret version triggers
+a pod restart and the workflow updates the header. Reattach the AgentConfig
+to reload it. If the header update fails, retry the deployment before opting in.
+
+Running `deploy.sh` without `ALOOP_MCP_NAMESPACE` or using an alternate
+Aloop namespace in the workflow leaves MCP and publishing off. To disable
+them, detach clients, remove the workflow export and redeploy. Delete both
+Secrets separately to retire the tokens. Disabling leaves the artifact
+store on the persistent volume.
 
 ## Agora in dev
 
