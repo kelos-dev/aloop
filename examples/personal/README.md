@@ -251,7 +251,7 @@ Each metadata lookup has a two-second deadline and a total budget of 4 MiB acros
 
 ## Private web artifacts
 
-Enable this optional API to publish a small static site or a live view of a named HTTPS origin. A publisher can create and delete any artifact using a dedicated bearer token. Anyone signed in to this Aloop dashboard can open an artifact link. The link alone grants no access.
+Enable this optional API to publish a small static site or a live view of a named HTTPS origin. A publisher can create, replace or delete any artifact using a dedicated bearer token. Anyone signed in to this Aloop dashboard can open an artifact link. The link alone grants no access.
 
 ### Configure the server
 
@@ -286,7 +286,7 @@ printf '%s\n' 'document.querySelector("h1").textContent = "Ready"' > site.js
 publish -F 'index.html=@index.html' -F 'assets/site.js=@site.js' "$dashboard/api/artifacts"
 ```
 
-Both creation endpoints return HTTP 201 with a dashboard-relative URL and an ID. Save the ID for deletion.
+Both creation endpoints return HTTP 201 with a dashboard-relative URL and an ID. Save the ID for replacement or deletion.
 
 ```json
 {"id":"52b672776f1c406cbe1fd958cb32a3e0","url":"/artifacts/52b672776f1c406cbe1fd958cb32a3e0"}
@@ -317,6 +317,27 @@ Aloop expands the `docs` name on the server. It fetches `https://docs.example.ne
 - Only GET and HEAD reach the upstream. The same path restrictions apply. No query, browser headers, credentials or request body go upstream. Aloop checks public IPv4 addresses at connection time, skips environment proxies and never follows redirects. Keep network egress restricted to approved destinations.
 - Serve uncompressed HTTP 200 responses with a correct content type. Only the media type and charset carry over. Missing resources return 404. Redirects, other statuses, responses over 4 MiB and requests exceeding 10 seconds return 502.
 
+### Replace an artifact at the same URL
+
+Use PUT with an existing artifact ID and a fresh `Idempotency-Key`. Supply either the complete site or a configured proxy name. For example, to replace the first site with the self-contained page above, use its saved ID.
+
+```sh
+id=52b672776f1c406cbe1fd958cb32a3e0
+key=$(openssl rand -hex 16)
+publish -X PUT -H "Idempotency-Key: $key" -F 'index.html=@inline.html' "$dashboard/api/artifacts/$id"
+```
+
+To replace the content with the `docs` proxy, use a separate key.
+
+```sh
+key=$(openssl rand -hex 16)
+publish -X PUT -H "Idempotency-Key: $key" "$dashboard/api/artifacts/$id/proxy/docs"
+```
+
+PUT returns HTTP 200 with the same ID and viewer URL. It atomically replaces the entire site or proxy, removing omitted files and using no additional slot even when all 32 are occupied. A missing target returns 404. Failed writes leave the artifact intact.
+
+The key is optional on POST and required on PUT. Reserve the `kelos-` prefix for [MCP publications](MCP.md#replace-at-the-same-viewer-url), which also require proof of the original creation for updates. Reuse a key only to retry the same operation, target and content. Even after later updates an identical retry returns the original link without changing the content. Conflicting reuse returns 409. After deletion, an identical retry returns 410.
+
 ### Viewing limits
 
 Open the original artifact link in a browser that sends Fetch Metadata. Browser sign-in is required. HTTP Basic and publisher tokens do not grant viewing access. Aloop redirects the browser to a temporary path and sets a Secure, HttpOnly cookie scoped to that path. The view lasts ten minutes and ends on sign-out, dashboard session expiry or server restart. Use the original link to reopen it.
@@ -327,9 +348,7 @@ Aloop applies a sandbox policy to every site. Scripts run with an opaque origin,
 - Combine CSS into a single stylesheet or link each stylesheet directly from HTML. Firefox marks nested `@import` requests from a linked stylesheet as same-origin. Aloop rejects same-origin stylesheet and script requests to prevent the dashboard from loading untrusted content.
 - Bundle modules as classic scripts. The viewer disallows credentialed CORS, module imports, network fetches from scripts, workers, frames and forms.
 
-For safe retries, include a unique `Idempotency-Key` header on either publication POST. Repeating the key with the same files or proxy name returns the original ID and link. Different content under that key returns 409. After deletion, an identical retry returns 410. Use a fresh key for an intentional replacement.
-
-Uploads are immutable. Publish a replacement to get a new link. DELETE returns 204 and revokes future reads for either type. It cannot recall content already loaded. A missing or invalid publisher token returns 401. Invalid uploads and unknown origins return 400. Uploads exceeding ten seconds return 408, oversized uploads return 413 and a full store returns 507. Up to eight transfers run at a time. Requests waiting longer than three seconds for a slot return 503.
+DELETE returns 204 and revokes future reads for either type. It cannot recall content already loaded. A missing or invalid publisher token returns 401. Invalid uploads and unknown origins return 400. Uploads exceeding ten seconds return 408, oversized uploads return 413 and creating an artifact in a full store returns 507. Up to eight transfers run at a time. Requests waiting longer than three seconds for a slot return 503.
 
 ## Merged PRs
 
