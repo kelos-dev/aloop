@@ -3,6 +3,7 @@ package console
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/kelos-dev/aloop"
+	bolt "go.etcd.io/bbolt"
 )
 
 const publisher = "dedicated-publisher-token-for-testing"
@@ -89,6 +91,11 @@ func publisherHeaders() http.Header {
 
 func (c artifactClient) upload(want int, fields ...string) artifactResponse {
 	c.t.Helper()
+	return c.site("POST", "/api/artifacts", publisherHeaders(), want, fields...)
+}
+
+func (c artifactClient) site(method, path string, headers http.Header, want int, fields ...string) artifactResponse {
+	c.t.Helper()
 	var body bytes.Buffer
 	m := multipart.NewWriter(&body)
 	for i := 0; i < len(fields); i += 2 {
@@ -99,9 +106,9 @@ func (c artifactClient) upload(want int, fields ...string) artifactResponse {
 		io.WriteString(p, fields[i+1])
 	}
 	m.Close()
-	h := publisherHeaders()
+	h := headers.Clone()
 	h.Set("Content-Type", m.FormDataContentType())
-	return c.request("POST", "/api/artifacts", h, &body, want)
+	return c.request(method, path, h, &body, want)
 }
 
 func (res artifactResponse) id(t *testing.T) string {
@@ -262,7 +269,7 @@ func TestParallelArtifactAssets(t *testing.T) {
 		}
 		defer a.Close()
 		a.transport = delayedOrigin{}
-		id, err := a.save("", map[string][]byte{string(originKey): []byte("docs")})
+		id, err := a.save(publication{}, map[string][]byte{string(originKey): []byte("docs")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -340,6 +347,20 @@ func TestArtifactProxy(t *testing.T) {
 			t.Fatal("leaked upstream response")
 		}
 	}
+	endpoint := "/api/artifacts/" + id
+	h := publisherHeaders()
+	h.Set("Idempotency-Key", "static")
+	c.site("PUT", endpoint, h, 200, "index.html", "static")
+	if got := c.request("GET", browser.prefix, browser.document, nil, 200).body; got != "static" {
+		t.Fatal("replacement retained the proxy origin")
+	}
+	h.Set("Idempotency-Key", "live")
+	if got := c.request("PUT", endpoint+"/proxy/docs", h, nil, 200).id(t); got != id {
+		t.Fatal("proxy replacement changed the URL")
+	}
+	if got := c.request("GET", browser.prefix, browser.document, nil, 200).body; got != root.body {
+		t.Fatal("replacement did not restore the proxy")
+	}
 }
 
 func TestArtifactOrigins(t *testing.T) {
@@ -383,4 +404,92 @@ func TestPublicationRetryAcrossRestart(t *testing.T) {
 	}
 	c.request("DELETE", "/api/artifacts/"+id, publisherHeaders(), nil, 204)
 	c.request("POST", endpoint, headers, nil, 410)
+}
+
+func TestReplaceArtifactWithCreationReceipt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sites")
+	c := serveArtifacts(t, path, nil)
+	id := c.upload(201, "index.html", "one", "old.js", "js").id(t)
+	// Seed the persisted MCP receipt independently of the writer under test.
+	if err := c.store.db.Update(func(tx *bolt.Tx) error {
+		b, err := tx.CreateBucketIfNotExists([]byte("publications"))
+		if err != nil {
+			return err
+		}
+		key := sha256.Sum256([]byte("kelos-create"))
+		digest := sha256.Sum256([]byte(`{"index.html":"b25l","old.js":"anM="}` + "\n"))
+		return b.Put(key[:], append(digest[:], id...))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for range maxArtifacts - 1 {
+		c.request("POST", "/api/artifacts/proxy/docs", publisherHeaders(), nil, 201)
+	}
+	c.upload(507, "index.html", "full")
+	view := c.open(id)
+	endpoint := "/api/artifacts/" + id
+	update := publisherHeaders()
+	update.Set("Artifact-Creation-Key", "kelos-create")
+	update.Set("Idempotency-Key", "kelos-second")
+	if got := c.site("PUT", endpoint, update, 200, "index.html", "two", "site.js", "ok").id(t); got != id {
+		t.Fatal("replacement changed the artifact URL")
+	}
+	c.request("GET", view.prefix+"old.js", view.script, nil, 404)
+	if got := c.request("GET", view.prefix+"site.js", view.script, nil, 200).body; got != "ok" {
+		t.Fatal("missing replacement script")
+	}
+	latest := update.Clone()
+	latest.Set("Idempotency-Key", "kelos-third")
+	c.site("PUT", endpoint, latest, 200, "index.html", "three")
+	c.close()
+	c = serveArtifacts(t, path, nil)
+
+	create := publisherHeaders()
+	create.Set("Idempotency-Key", "kelos-create")
+	if got := c.site("POST", "/api/artifacts", create, 201, "index.html", "one", "old.js", "js").id(t); got != id {
+		t.Fatal("creation retry changed the URL")
+	}
+	if got := c.site("PUT", endpoint, update, 200, "site.js", "ok", "index.html", "two").id(t); got != id {
+		t.Fatal("update retry changed the URL")
+	}
+	c.site("PUT", endpoint, update, 409, "index.html", "changed")
+	view = c.open(id)
+	if got := c.request("GET", view.prefix, view.document, nil, 200).body; got != "three" {
+		t.Fatal("a stale retry overwrote the latest publication")
+	}
+	c.request("GET", view.prefix+"site.js", view.script, nil, 404)
+	c.request("DELETE", endpoint, publisherHeaders(), nil, 204)
+	c.site("PUT", endpoint, latest, 410, "index.html", "three")
+	c.site("POST", "/api/artifacts", create, 410, "index.html", "one", "old.js", "js")
+	update.Set("Idempotency-Key", "kelos-fourth")
+	c.site("PUT", endpoint, update, 404, "index.html", "four")
+	c.request("GET", view.prefix, view.document, nil, 404)
+}
+
+func TestRejectedArtifactReplacement(t *testing.T) {
+	c := serveArtifacts(t, filepath.Join(t.TempDir(), "sites"), nil)
+	id := c.upload(201, "index.html", "one", "asset.js", "script").id(t)
+	view := c.open(id)
+	endpoint := "/api/artifacts/" + id
+	c.request("PUT", endpoint, view.dashboard, nil, 401)
+	c.request("PUT", endpoint, publisherHeaders(), nil, 400)
+	h := publisherHeaders()
+	h.Set("Idempotency-Key", "replace")
+	c.request("PUT", "/api/artifacts/publications", h, nil, 404)
+	c.site("PUT", "/api/artifacts/"+strings.Repeat("0", 32), h, 404, "index.html", "two")
+	c.request("PUT", endpoint+"/proxy/unlisted", h, nil, 400)
+	c.site("PUT", endpoint, h, 400, "asset.js", "missing index")
+	c.site("PUT", endpoint, h, 400, "index.html", "two", "../x", "bad")
+	c.site("PUT", endpoint, h, 413, "index.html", strings.Repeat("x", maxSiteBytes))
+	h.Set("Artifact-Creation-Key", "kelos-unrelated")
+	c.site("PUT", endpoint, h, 403, "index.html", "two")
+	if got := c.request("GET", view.prefix, view.document, nil, 200).body; got != "one" {
+		t.Fatal("rejected update changed the page")
+	}
+	c.request("GET", view.prefix+"asset.js", view.script, nil, 200)
+	h.Del("Artifact-Creation-Key")
+	c.site("PUT", endpoint, h, 200, "index.html", "two")
+	if got := c.request("GET", view.prefix, view.document, nil, 200).body; got != "two" {
+		t.Fatal("failed update consumed the key")
+	}
 }

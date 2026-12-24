@@ -32,13 +32,14 @@ var (
 	dnsName      = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	publications = []byte("publications")
 	errConflict  = errors.New("publication key already used")
+	errProof     = errors.New("creation key does not match artifact")
 	errRemoved   = errors.New("artifact removed")
 	originKey    = []byte("@origin")
 	errFull      = errors.New("artifact limit reached")
 	errSite      = errors.New("invalid site")
 )
 
-// Artifacts stores immutable sites separately from the agent's private inbox.
+// Artifacts stores private sites separately from the agent's inbox.
 type Artifacts struct {
 	db        *bolt.DB
 	token     [32]byte
@@ -87,6 +88,8 @@ func (a *Artifacts) register(mux *http.ServeMux, auth dashboardAuth) (http.Handl
 	publish := http.NewCrossOriginProtection().Handler(http.HandlerFunc(a.publish))
 	mux.Handle("POST /api/artifacts", publish)
 	mux.Handle("POST /api/artifacts/proxy/{name}", publish)
+	mux.Handle("PUT /api/artifacts/{id}", publish)
+	mux.Handle("PUT /api/artifacts/{id}/proxy/{name}", publish)
 	mux.Handle("DELETE /api/artifacts/{id}", publish)
 	// Inspect artifact paths before ServeMux can redirect a non-canonical path.
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -110,6 +113,20 @@ func (a *Artifacts) publish(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodDelete {
 		a.remove(w, r)
 		return
+	}
+
+	p := publication{key: r.Header.Get("Idempotency-Key")}
+	if r.Method == http.MethodPut {
+		p.target = r.PathValue("id")
+		if !artifactID.MatchString(p.target) || r.URL.RawPath != "" {
+			http.NotFound(w, r)
+			return
+		}
+		if p.key == "" {
+			http.Error(w, "Idempotency-Key required for replacement.", http.StatusBadRequest)
+			return
+		}
+		p.creationKey = r.Header.Get("Artifact-Creation-Key")
 	}
 
 	var files map[string][]byte
@@ -140,20 +157,25 @@ func (a *Artifacts) publish(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	id, err := a.save(r.Header.Get("Idempotency-Key"), files)
-	if err == errConflict {
-		http.Error(w, "Publication key already used with different content.", http.StatusConflict)
+	id, err := a.save(p, files)
+	switch err {
+	case nil:
+	case errConflict:
+		http.Error(w, "Publication key already used for another operation.", http.StatusConflict)
 		return
-	}
-	if err == errRemoved {
+	case errProof:
+		http.Error(w, "Creation key does not match artifact.", http.StatusForbidden)
+		return
+	case bolt.ErrBucketNotFound:
+		http.NotFound(w, r)
+		return
+	case errRemoved:
 		http.Error(w, "Artifact removed.", http.StatusGone)
 		return
-	}
-	if err == errFull {
+	case errFull:
 		http.Error(w, "Delete an artifact to free space.", http.StatusInsufficientStorage)
 		return
-	}
-	if err != nil {
+	default:
 		slog.Error("Could not store artifact", "error", err)
 		http.Error(w, "Unable to store artifact.", http.StatusInternalServerError)
 		return
@@ -161,58 +183,55 @@ func (a *Artifacts) publish(w http.ResponseWriter, r *http.Request) {
 	entry := "/artifacts/" + id
 	w.Header().Set("Location", entry)
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
+	if r.Method == http.MethodPost {
+		w.WriteHeader(http.StatusCreated)
+	}
 	json.NewEncoder(w).Encode(map[string]string{"id": id, "url": entry})
 }
 
-func (a *Artifacts) save(requestID string, files map[string][]byte) (string, error) {
-	var key [16]byte
-	rand.Read(key[:])
-	id := hex.EncodeToString(key[:])
+type publication struct {
+	key         string
+	target      string
+	creationKey string
+}
+
+func (a *Artifacts) save(p publication, files map[string][]byte) (string, error) {
+	id := p.target
+	if id == "" {
+		var key [16]byte
+		rand.Read(key[:])
+		id = hex.EncodeToString(key[:])
+	}
 	var digest []byte
-	if requestID != "" {
+	if p.key != "" {
 		// Hash the validated files in stable name order, independent of multipart boundaries.
 		h := sha256.New()
+		h.Write([]byte(p.target))
 		if err := json.NewEncoder(h).Encode(files); err != nil {
 			return "", err
 		}
 		digest = h.Sum(nil)
 	}
 	err := a.db.Update(func(tx *bolt.Tx) error {
-		if requestID != "" {
-			// Commit the receipt with the site. Keep it after deletion so a
-			// delayed retry cannot restore a revoked artifact.
-			b, err := tx.CreateBucketIfNotExists(publications)
+		if p.key != "" {
+			replay, err := p.record(tx, id, digest)
 			if err != nil {
 				return err
 			}
-			k := sha256.Sum256([]byte(requestID))
-			if receipt := b.Get(k[:]); receipt != nil {
-				prior, ok := bytes.CutPrefix(receipt, digest)
-				if !ok {
-					return errConflict
-				}
-				if tx.Bucket(prior) == nil {
+			if replay != "" {
+				if tx.Bucket([]byte(replay)) == nil {
 					return errRemoved
 				}
-				id = string(prior)
+				id = replay
 				return nil
 			}
-			if err := b.Put(k[:], append(digest, id...)); err != nil {
+		}
+		if p.target != "" {
+			if err := tx.DeleteBucket([]byte(id)); err != nil {
 				return err
 			}
-		}
-		count := 0
-		if err := tx.ForEach(func(name []byte, _ *bolt.Bucket) error {
-			if !bytes.Equal(name, publications) {
-				count++
-			}
-			return nil
-		}); err != nil {
+		} else if err := checkArtifactLimit(tx); err != nil {
 			return err
-		}
-		if count >= maxArtifacts {
-			return errFull
 		}
 		b, err := tx.CreateBucket([]byte(id))
 		if err != nil {
@@ -226,6 +245,58 @@ func (a *Artifacts) save(requestID string, files map[string][]byte) (string, err
 		return nil
 	})
 	return id, err
+}
+
+// record returns the artifact ID for a retry, or saves a receipt with the
+// write. Keep receipts after deletion so retries cannot restore revoked IDs.
+func (p publication) record(tx *bolt.Tx, id string, digest []byte) (string, error) {
+	b, err := tx.CreateBucketIfNotExists(publications)
+	if err != nil {
+		return "", err
+	}
+	// Only creation receipts include the generated ID. Update receipts
+	// bind the target into the digest and cannot authorize another write.
+	if p.creationKey != "" {
+		creation := sha256.Sum256([]byte(p.creationKey))
+		receipt := b.Get(creation[:])
+		if len(receipt) != sha256.Size+len(id) || string(receipt[sha256.Size:]) != id {
+			return "", errProof
+		}
+	}
+	key := sha256.Sum256([]byte(p.key))
+	if receipt := b.Get(key[:]); receipt != nil {
+		if p.target == "" {
+			prior, ok := bytes.CutPrefix(receipt, digest)
+			if !ok || !artifactID.Match(prior) {
+				return "", errConflict
+			}
+			return string(prior), nil
+		}
+		if !bytes.Equal(receipt, digest) {
+			return "", errConflict
+		}
+		return id, nil
+	}
+	if p.target == "" {
+		digest = append(digest, id...)
+	}
+	return "", b.Put(key[:], digest)
+}
+
+func checkArtifactLimit(tx *bolt.Tx) error {
+	count := 0
+	if err := tx.ForEach(func(name []byte, _ *bolt.Bucket) error {
+		if !bytes.Equal(name, publications) {
+			count++
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if count >= maxArtifacts {
+		return errFull
+	}
+	return nil
 }
 
 func (a *Artifacts) remove(w http.ResponseWriter, r *http.Request) {
