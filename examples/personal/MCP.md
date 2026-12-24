@@ -3,31 +3,23 @@
 The personal application serves Streamable HTTP at `/mcp` on its existing
 listener. The Go MCP SDK runs statelessly. Each request authenticates
 independently. Only enable this endpoint for trusted workers. Anyone with
-the token can send notifications to the owner, read the same shared guidance
-and publish artifacts when configured.
+the token can use every tool enabled on this server.
 
 ## What a Session can do
 
 | Tool | Availability and behavior |
 | --- | --- |
 | `session_context` | Only when `mcp.shared_context` contains nonblank text. Returns exactly that text as `guidance`. |
-| `notify_owner` | Available whenever MCP is enabled. Send a `message` of up to 4096 bytes to the Aloop owner. Returns only an acknowledgement. |
-| `publish_site` | Requires `artifacts`. Submit a static site and get its ID and private viewer URL. |
-| `publish_proxy` | Requires a named proxy in `artifacts.origins`. Supply its configured name to get an ID and private viewer URL. |
+| `publish_site` | Requires `artifacts`. Supply the complete static site to get its ID and private viewer URL. |
+| `publish_proxy` | Requires at least one approved HTTPS origin in `artifacts.origins`. Supply its name to get an ID and private viewer URL. |
 
-Each notification appears in the owner's Notifications and Chat with the
-prefix **Kelos Session (MCP)**. Delivery confirms that Aloop saved the
-notification. Posting it does not start a model request. When the owner
-later asks a question, Aloop includes recent notifications as untrusted
-text in the owner's chat model prompt. The shared bearer identifies
-the integration, so claims about individual senders in a message are
-unverified.
+For a full replacement, coordinate with the publisher and confirm that
+the deployed tool advertises update inputs before writing.
 
-Sessions cannot choose recipients, read notifications, access the owner's
-chat, inbox, profile or accounts, run agent tools, manage Kelos, or delete
-artifacts. Tool inputs and results can enter model context and Session
-history. Keep credentials, personal information and private links out of
-the shared text and site files.
+Sessions cannot access the owner's chat, inbox, profile or accounts,
+run agent tools, manage Kelos, or delete artifacts. Tool inputs and
+results can enter model context and Session history. Keep credentials,
+personal information and private links out of the shared text and site files.
 
 ## Server setup
 
@@ -64,7 +56,8 @@ fields to the [personal configuration](README.md) and run in continuous mode.
 - Omit `artifacts` to disable publishing. When enabled, configure the
   [private artifact API](README.md#private-web-artifacts) including the
   separate server-side `ALOOP_ARTIFACT_TOKEN`. Only Aloop needs that token.
-  Omit `origins` to allow static sites alone.
+  Omit `origins` to allow static sites alone. Without shared guidance or
+  artifacts, the endpoint exposes no tools.
 
 ## Kelos setup
 
@@ -97,13 +90,10 @@ URLs, repository files and prompts.
 Supply a fresh, globally unique `request_id` (1–64 ASCII letters, digits,
 underscores or hyphens) for each write, for example a UUID. All Sessions
 share the same ID space. Reuse the ID only for an identical retry. Replays
-return the acknowledgement or original artifact link. Conflicting payloads
-are rejected. Only the owner or a separately authorized publisher can
+return the original artifact link. Conflicting payloads are rejected.
+Only the owner or a separately authorized publisher can
 remove an artifact through the private artifact API. A retry after removal
 fails without restoring the artifact.
-
-For example, call `notify_owner` with
-`{"request_id":"build-42","message":"The build report is ready."}`.
 
 ### Create a private artifact
 
@@ -111,7 +101,7 @@ Omit both `artifact_id` and `creation_request_id`. Generate a random
 `request_id` for each publication, for example a UUIDv4. Save the creation
 `request_id` privately alongside the returned `id`. Anyone with MCP access
 and both values can replace the artifact. Never put the creation proof in
-the viewer URL, site content, shared guidance or a notification.
+the viewer URL, site content or shared guidance.
 
 Requests are capped at 8 MiB. For static sites supply file contents
 in the request. No server path is read. The multipart limit includes headers
