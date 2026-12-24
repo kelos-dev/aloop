@@ -60,7 +60,7 @@ func connectMCP(t *testing.T, inbox *aloop.Inbox, guidance string, origins map[s
 		publisher = &artifactPublisher{handler, testPublisher, testOrigin, origins}
 	}
 	cfg := mcpConfig{PublicOrigin: testOrigin, SharedContext: guidance}
-	server := httptest.NewServer(cfg.mount(handler, testToken, inbox, publisher))
+	server := httptest.NewServer(cfg.mount(handler, testToken, publisher))
 	t.Cleanup(server.Close)
 	transport := &mcp.StreamableClientTransport{
 		Endpoint: server.URL + "/mcp", DisableStandaloneSSE: true,
@@ -158,7 +158,7 @@ func TestMCPAuth(t *testing.T) {
 	if (mcpConfig{PublicOrigin: testOrigin, SharedContext: strings.Repeat("x", 8193)}).validate(":8080", testToken, "password", "") == nil {
 		t.Fatal("accepted oversized context")
 	}
-	handler := cfg.mount(http.NotFoundHandler(), testToken, testInbox(t), nil)
+	handler := cfg.mount(http.NotFoundHandler(), testToken, nil)
 	for _, tc := range []struct {
 		auth, origin, query string
 		code                int
@@ -196,7 +196,7 @@ func TestMCPSessionContext(t *testing.T) {
 	}
 	const guidance = "Project guide at https://guide.example.com"
 	s := connectMCP(t, i, guidance, map[string]string{"docs": "https://upstream.example.com"})
-	if names := s.tools(); !slices.Equal(names, []string{"notify_owner", "publish_proxy", "publish_site", "session_context"}) {
+	if names := s.tools(); !slices.Equal(names, []string{"publish_proxy", "publish_site", "session_context"}) {
 		t.Fatal(names)
 	}
 	var out map[string]string
@@ -212,47 +212,40 @@ func TestMCPSessionContext(t *testing.T) {
 }
 
 func TestMCPOptionalTools(t *testing.T) {
-	i := testInbox(t)
-	s := connectMCP(t, i, "", nil)
-	if names := s.tools(); !slices.Equal(names, []string{"notify_owner"}) {
-		t.Fatal(names)
-	}
-	s.unavailable("session_context", object{})
-	s.unavailable("publish_site", object{"request_id": "site", "files": []object{{"path": "index.html", "text": "hello"}}})
-	s.unavailable("publish_proxy", object{"request_id": "proxy", "origin": "docs"})
-	static := connectMCP(t, i, " ", map[string]string{})
-	if names := static.tools(); !slices.Equal(names, []string{"notify_owner", "publish_site"}) {
-		t.Fatal(names)
-	}
-	static.unavailable("publish_proxy", object{"request_id": "proxy", "origin": "docs"})
-}
-
-func TestMCPNotifyOwner(t *testing.T) {
-	i := testInbox(t)
-	s := connectMCP(t, i, "", nil)
-	for range 2 {
-		text := s.call("notify_owner", object{"request_id": "job-42", "message": "report ready"}, "delivered")
-		if text != `{"delivered":true}` {
-			t.Fatalf("unexpected acknowledgement %s", text)
-		}
-	}
-	for _, args := range []object{
-		{"request_id": "job-42", "message": "changed"},
-		{"request_id": "another", "message": "send", "recipient": "other"},
-		{"request_id": "another", "message": "send", "sources": []string{"private"}},
-		{"request_id": "another", "message": strings.Repeat("x", 4097)},
-		{"request_id": "another", "message": " "},
-		{"request_id": "../bad", "message": "send"},
+	origins := map[string]string{"docs": "https://upstream.example.com"}
+	for _, tc := range []struct {
+		name     string
+		guidance string
+		origins  map[string]string
+		tools    []string
+	}{
+		{"none", "", nil, nil},
+		{"guidance", "Shared guidance", nil, []string{"session_context"}},
+		{"static", " ", map[string]string{}, []string{"publish_site"}},
+		{"guidance and static", "Shared guidance", map[string]string{}, []string{"publish_site", "session_context"}},
+		{"static and proxy", "", origins, []string{"publish_proxy", "publish_site"}},
+		{"all", "Shared guidance", origins, []string{"publish_proxy", "publish_site", "session_context"}},
 	} {
-		s.call("notify_owner", args, "error")
-	}
-	history, err := i.ChatMessages("", 10)
-	if err != nil || len(history) != 1 {
-		t.Fatal(history, err)
-	}
-	m := history[0]
-	if m.Role != "notification" || m.Text != "Kelos Session (MCP)\n\nreport ready" || m.Pending || len(m.Sources) != 0 {
-		t.Fatal(m)
+		t.Run(tc.name, func(t *testing.T) {
+			i := testInbox(t)
+			s := connectMCP(t, i, tc.guidance, tc.origins)
+			if names := s.tools(); !slices.Equal(names, tc.tools) {
+				t.Fatalf("got %v, want %v", names, tc.tools)
+			}
+			s.unavailable("notify_owner", object{"request_id": "job-42", "message": "report ready"})
+			if history, err := i.ChatMessages("", 1); err != nil || len(history) != 0 {
+				t.Fatal(history, err)
+			}
+			if !slices.Contains(tc.tools, "session_context") {
+				s.unavailable("session_context", object{})
+			}
+			if !slices.Contains(tc.tools, "publish_site") {
+				s.unavailable("publish_site", object{"request_id": "site", "files": []object{{"path": "index.html", "text": "hello"}}})
+			}
+			if !slices.Contains(tc.tools, "publish_proxy") {
+				s.unavailable("publish_proxy", object{"request_id": "proxy", "origin": "docs"})
+			}
+		})
 	}
 }
 

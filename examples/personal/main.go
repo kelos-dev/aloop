@@ -342,7 +342,7 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 			if cfg.Artifacts != nil {
 				publisher = &artifactPublisher{handler, artifactToken, cfg.MCP.PublicOrigin, cfg.Artifacts.Origins}
 			}
-			handler = cfg.MCP.mount(handler, mcpToken, inbox, publisher)
+			handler = cfg.MCP.mount(handler, mcpToken, publisher)
 		}
 		listener, err := net.Listen("tcp", cfg.WebListen)
 		if err != nil {

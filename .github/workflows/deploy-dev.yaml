@@ -84,6 +84,7 @@ jobs:
         env:
           KELOS_NAMESPACE: ${{ vars.KELOS_NAMESPACE || 'default' }}
           ALOOP_NAMESPACE: ${{ vars.ALOOP_NAMESPACE || 'aloop' }}
+          ALOOP_MCP_APPROVED_ORIGINS: ${{ vars.ALOOP_MCP_APPROVED_ORIGINS }}
           IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
           CODEX_AUTH_JSON: ${{ secrets.CODEX_AUTH_JSON }}
           ALOOP_WEB_PASSWORD: ${{ secrets.ALOOP_WEB_PASSWORD }}

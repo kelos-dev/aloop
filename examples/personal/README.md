@@ -2,7 +2,7 @@
 
 This Go app uses aloop to process mail, schedule a daily digest and answer questions in a web console. You can add Google Docs, Google Calendar, Todoist and an Agora mailbox. The following commands run from `examples/personal` with Go 1.27.4 or later.
 
-For Kelos Sessions, [enable Aloop MCP](MCP.md) to share selected guidance, receive owner notifications and publish private artifacts.
+For Kelos Sessions, [enable Aloop MCP](MCP.md) to share selected guidance and publish private artifacts.
 
 ## Try it without credentials
 

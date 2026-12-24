@@ -23,10 +23,22 @@ The dev hostname forwards to NodePort `30086` on Service `aloop`, which sends HT
 
 **Deploy to Dev** explicitly sets `ALOOP_MCP_NAMESPACE=default` when deploying
 Aloop in `aloop`. This enables [Streamable HTTP](../MCP.md) at
-`https://dev-aloop.kelos.dev/mcp` and [private static sites](../README.md#private-web-artifacts).
-Discovery offers only `notify_owner` and `publish_site`. Dev supplies neither
-shared context nor proxy origins. Keep personal data and credentials out of
-messages and files. Viewer links require dashboard sign-in.
+`https://dev-aloop.kelos.dev/mcp`. Sessions can read public self-development
+guidance with `session_context` and publish [private static sites](../README.md#private-web-artifacts)
+with `publish_site`. Viewer links require dashboard sign-in. Keep personal data
+and credentials out of artifacts.
+
+Dev has no proxy targets by default. To enable `publish_proxy`, set the GitHub
+`dev` environment variable `ALOOP_MCP_APPROVED_ORIGINS` to a JSON object mapping
+approved names to HTTPS origins, then run **Deploy to Dev** and refresh tool
+discovery. For example, `{"docs":"https://docs.example"}` illustrates the format
+with a synthetic target. Only approve dedicated public DNS hosts whose entire
+path space is safe to expose. Use lowercase hostnames without credentials,
+ports, paths, queries or fragments. Treat the mapping as public. It can appear
+in workflow logs and is stored in the server ConfigMap. MCP advertises and
+accepts only the configured names. The [proxy restrictions](../README.md#publish-a-live-proxy-or-revoke-a-link)
+apply to every request. Unset the variable or set it to `{}` and redeploy to
+disable proxy publication and stop serving existing proxies.
 
 1. Configure the dashboard password as above. The HTTPS gateway must forward
    Authorization, MCP headers, Host and Fetch Metadata. Disable caching and
@@ -37,25 +49,27 @@ messages and files. Viewer links require dashboard sign-in.
    both `ALOOP_MCP_TOKEN` and `ALOOP_ARTIFACT_TOKEN`. The latter authenticates
    the publisher API. Neither needs a GitHub secret. An incomplete pair, a
    destination mismatch or reuse of the password stops deployment.
-3. After rollout the workflow checks tool discovery inside the pod, then writes
+3. After rollout the workflow requires exactly `session_context` and
+   `publish_site`, plus `publish_proxy` only for a nonempty origin map.
+   It checks discovery inside the pod with the staged header before writing
    `default/aloop-mcp-headers`. Its sole key is `Authorization`, with `Bearer `
    followed by the exact MCP token without a newline. The workflow takes
    ownership of this key even for a manually created Secret. Stop any other
    writer first. Kelos turns every key into a header. Never reference the
    server Secret from a Session.
-4. Once the [Kelos AgentConfig](https://github.com/kelos-dev/kelos/blob/main/self-development/README.md#optional-aloop-mcp)
-   and header are available in `default`, opt in with `cs --aloop NAME`.
-   Verify discovery without sending a notification or publishing.
+4. Wait for this deployment and discovery check to succeed before attaching
+   the [Kelos AgentConfig](https://github.com/kelos-dev/kelos/blob/main/self-development/README.md#aloop-mcp)
+   to self-development Sessions and webhook workers in `default`. Verify
+   discovery from a Session without publishing.
 
-Opt-in controls which Sessions the helper configures. Anyone able to read
-Secrets or create workloads in `default` may obtain the bearer. All holders
-can notify the owner and publish sites. Protect worker configuration,
+Anyone able to read Secrets or create workloads in `default` may obtain the
+bearer. All holders can publish artifacts. Protect worker configuration,
 volumes and Pod specs. No additional RBAC grants are required by Sessions.
 
 For rotation, detach the AgentConfig from affected Sessions, delete
 `aloop/aloop-mcp` and rerun **Deploy to Dev**. The Secret version triggers
 a pod restart and the workflow updates the header. Reattach the AgentConfig
-to reload it. If the header update fails, retry the deployment before opting in.
+to reload it. If the header update fails, retry the deployment before reattaching.
 
 Running `deploy.sh` without `ALOOP_MCP_NAMESPACE` or using an alternate
 Aloop namespace in the workflow leaves MCP and publishing off. To disable

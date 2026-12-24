@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kelos-dev/aloop"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -40,16 +39,7 @@ func (c mcpConfig) validate(listen, token, password, publisher string) error {
 	return nil
 }
 
-type notificationInput struct {
-	RequestID string `json:"request_id" jsonschema:"Unique ID of 1-64 ASCII letters digits underscores or hyphens. Reuse only for identical retries."`
-	Message   string `json:"message" jsonschema:"Update for the owner up to 4096 bytes."`
-}
-
-type notificationResult struct {
-	Delivered bool `json:"delivered"`
-}
-
-func (c mcpConfig) mount(dashboard http.Handler, token string, inbox *aloop.Inbox, publisher *artifactPublisher) http.Handler {
+func (c mcpConfig) mount(dashboard http.Handler, token string, publisher *artifactPublisher) http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: "aloop", Version: "1"}, nil)
 	if strings.TrimSpace(c.SharedContext) != "" {
 		type shared struct {
@@ -61,17 +51,6 @@ func (c mcpConfig) mount(dashboard http.Handler, token string, inbox *aloop.Inbo
 			return nil, shared{Guidance: c.SharedContext}, nil
 		})
 	}
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "notify_owner", Description: "Post a Kelos Session notification to the Aloop owner. Returns only an acknowledgement.",
-	}, func(_ context.Context, _ *mcp.CallToolRequest, in notificationInput) (*mcp.CallToolResult, notificationResult, error) {
-		if !requestID.MatchString(in.RequestID) || strings.TrimSpace(in.Message) == "" || len(in.Message) > 4096 {
-			return nil, notificationResult{}, errors.New("supply a valid request_id and a nonempty message of at most 4096 bytes")
-		}
-		if err := inbox.PublishNotification("kelos:"+in.RequestID, "Kelos Session (MCP)\n\n"+in.Message); err != nil {
-			return nil, notificationResult{}, errors.New("notification failed. Check that request_id is unique or reused only for identical retries")
-		}
-		return nil, notificationResult{Delivered: true}, nil
-	})
 	if publisher != nil {
 		publisher.addTools(server)
 	}

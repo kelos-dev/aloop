@@ -2,7 +2,7 @@
 set -euo pipefail
 
 url=${1:?supply the kind NodePort URL}
-unset CODEX_AUTH_JSON ALOOP_WEB_PASSWORD
+unset CODEX_AUTH_JSON ALOOP_WEB_PASSWORD ALOOP_MCP_APPROVED_ORIGINS
 server=(kubectl -n aloop)
 client=(kubectl -n default)
 assert_disabled() {
@@ -22,6 +22,10 @@ reject_deploy() {
   grep -Fq "$1" "$RUNNER_TEMP/mcp-error.log"
 }
 ALOOP_MCP_NAMESPACE=aloop reject_deploy 'must be separate'
+for origins in '[]' '{"bad/name":"https://docs.example"}' '{"docs":"http://docs.example"}' \
+    '{"docs":"https://user@docs.example"}' '{"docs":"https://docs.example/path"}'; do
+  ALOOP_MCP_APPROVED_ORIGINS="$origins" reject_deploy 'ALOOP_MCP_APPROVED_ORIGINS must map names'
+done
 "${server[@]}" create secret generic aloop-mcp --from-literal=namespace=default --from-literal=ALOOP_MCP_TOKEN=partial
 reject_deploy 'ALOOP_ARTIFACT_TOKEN'
 "${server[@]}" delete secret aloop-mcp
@@ -46,16 +50,35 @@ verify_credentials() {
 }
 verify_credentials
 first=$(header)
-bash deploy.sh aloop
-test "$(header)" = "$first"
+mcp() {
+  local request
+  request=$(jq -cn --arg method "$1" --argjson params "$2" '{jsonrpc:"2.0",id:1,method:$method,params:$params}')
+  printf 'Authorization: %s\n' "$first" |
+    curl -fsS -H @- -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+      -H 'MCP-Protocol-Version: 2025-11-25' -d "$request" "$url/mcp"
+}
+mcp tools/list '{}' | jq -e '[.result.tools[].name] | sort == ["publish_site","session_context"]' >/dev/null
+mcp tools/call '{"name":"session_context","arguments":{}}' |
+  jq -e '.result.structuredContent.guidance |
+    contains("Kelos self-development") and contains("artifact_id") and contains("creation_request_id")' >/dev/null
+mcp tools/call '{"name":"notify_owner","arguments":{"request_id":"denied","message":"fixture"}}' |
+  jq -e '.error.message | contains("unknown tool")' >/dev/null
+mcp tools/call '{"name":"publish_proxy","arguments":{"request_id":"denied","origin":"docs"}}' |
+  jq -e '.error.message | contains("unknown tool")' >/dev/null
 
 # Publish only inside the disposable cluster. Never follow the returned viewer URL.
-printf 'Authorization: %s\n' "$first" |
-  curl -fsS -H @- -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-    -H 'MCP-Protocol-Version: 2025-11-25' -d '{
-      "jsonrpc":"2.0","id":1,"method":"tools/call","params":{
-        "name":"publish_site","arguments":{"request_id":"ci","files":[{"path":"index.html","text":"fixture"}]}
-      }}' "$url/mcp" |
+mcp tools/call '{"name":"publish_site","arguments":{"request_id":"ci","files":[{"path":"index.html","text":"fixture"}]}}' |
+  jq -e '.result.structuredContent | .url == ("https://dev-aloop.kelos.dev/artifacts/" + .id)' >/dev/null
+
+ALOOP_MCP_APPROVED_ORIGINS='{"docs":"https://docs.example"}' bash deploy.sh aloop
+test "$(header)" = "$first"
+mcp tools/list '{}' | jq -e '
+  ([.result.tools[].name] | sort == ["publish_proxy","publish_site","session_context"]) and
+  (.result.tools[] | select(.name == "publish_proxy").description | contains("docs")) and
+  (tostring | contains("docs.example") | not)' >/dev/null
+mcp tools/call '{"name":"publish_proxy","arguments":{"request_id":"raw","origin":"https://docs.example"}}' |
+  jq -e '.result.isError' >/dev/null
+mcp tools/call '{"name":"publish_proxy","arguments":{"request_id":"proxy","origin":"docs"}}' |
   jq -e '.result.structuredContent | .url == ("https://dev-aloop.kelos.dev/artifacts/" + .id)' >/dev/null
 
 "${server[@]}" delete secret aloop-mcp
