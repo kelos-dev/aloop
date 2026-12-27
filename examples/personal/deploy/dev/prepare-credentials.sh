@@ -10,7 +10,7 @@ provisioned=$(kubectl -n "$namespace" get secret aloop-credentials --ignore-not-
 AGORA_TOKEN=
 if [[ -z $provisioned ]]; then
   # A retry may find the identity already created but its credential not yet saved.
-  AGORA_TOKEN=$(kubectl -n "$namespace" exec deployment/aloop-agora -- sh -ec '
+  AGORA_TOKEN=$(kubectl -n "$namespace" exec deployment/aloop-agora -c agora -- sh -ec '
     agora-server create aloop || agora-server rotate aloop
   ')
   : "${AGORA_TOKEN:?Agora did not issue a credential}"

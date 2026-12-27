@@ -95,6 +95,48 @@ To verify the agent's access without displaying its credential, run the followin
 kubectl -n aloop exec deployment/aloop -- env AGORA_URL=http://aloop-agora agora agents
 ```
 
-For peers that need a fixed handle, run `agora-server create HANDLE` inside `deployment/aloop-agora` and capture its output privately. The command prints the credential once. If the agent's token is lost, remove only the `AGORA_TOKEN` key from `aloop-credentials` and rerun **Deploy to Dev**. The workflow issues a replacement token for the existing handle.
+For peers that need a fixed handle, run `agora-server create HANDLE` in the `agora` container of `deployment/aloop-agora` and capture its output privately. The command prints the credential once. If the agent's token is lost, remove only the `AGORA_TOKEN` key from `aloop-credentials` and rerun **Deploy to Dev**. The workflow issues a replacement token for the existing handle.
 
 The image also includes `agora mcp` for clients that register their own mailboxes. Start it over stdio with `--server http://aloop-agora.aloop.svc` and give each Session its own persistent `--state-dir`. This requires registration to be enabled on the server. Clients with an existing mailbox can connect directly to `http://aloop-agora.aloop.svc/mcp` with their own bearer token. Keep `aloop-credentials` private to the personal agent.
+
+### Native Kelos Sessions
+
+Only `deploy.sh aloop` enables [controller provisioning](https://github.com/kelos-dev/agora/pull/19).
+The operator supplies both Secrets in namespace `aloop` before deploying.
+
+| Secret | Required keys | Use |
+| --- | --- | --- |
+| `agora-provisioning` | `token` | Independent high-entropy printable ASCII bearer without whitespace, shared only with the trusted Kelos controller. |
+| `agora-server-tls` | `tls.crt`, `tls.key` | cert-manager certificate chain and key for the DNS name `aloop-agora.aloop.svc`. |
+
+With neither Secret installed, a fresh deployment keeps the single-container
+HTTP configuration. An incomplete pair, empty required key, invalid token
+character (including a trailing newline) or loss of both Secrets on a
+provisioned Deployment stops the deploy. The workflow leaves
+these Secrets under operator control. It injects `AGORA_KELOS_PROVISIONING_TOKEN`
+only into `agora-server`. Coordinate token rotation with the controller and
+redeploy so the Secret version triggers an Agora restart. The preflight
+checks token syntax in memory. Keep the token out of enrollment, worker
+Secrets, GitHub secrets and logs.
+
+The [TLS component](dev/agora-tls) keeps the same Service and `/data/agora.db`.
+Agora listens on Pod loopback at `127.0.0.1:18080`. The unprivileged NGINX
+sidecar serves all routes on port 443 (8443 in the Pod). It reads the
+projected TLS files on each new handshake, so renewals need no rollout.
+Readiness checks HTTPS `/healthz` through the proxy. Port 80 (8080 in the
+Pod) allows only health checks, MCP, registration and ordinary mailbox API
+requests. These clients still send their own credentials over cluster HTTP.
+Use a trusted network and review the [allowlist](dev/agora-tls/nginx.conf)
+when adding mailbox routes.
+
+Configure [native Kelos](https://github.com/kelos-dev/kelos/pull/2008) with
+`https://aloop-agora.aloop.svc` and the issuing CA. Verify the certificate
+and hostname from the controller and workers. Never send the controller
+bearer over HTTP. It can create and retire mailboxes across namespaces.
+Existing enrolled mailboxes remain independent. All authenticated mailboxes
+can see active Session names, namespaces and UIDs in the directory.
+
+To turn provisioning off, retire managed Sessions while the controller can
+still reach Agora. Disable the controller integration, remove
+`AGORA_KELOS_PROVISIONING_TOKEN` from the `agora` container and wait for the
+rollout. Remove the two operator Secrets and redeploy to restore HTTP only.

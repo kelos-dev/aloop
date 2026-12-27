@@ -88,4 +88,5 @@ jobs:
           bash ../tests/dev-refresh.sh aloop
           bash ../tests/dev-agora.sh
           bash ../tests/dev-mcp.sh "$url"
+          bash ../tests/dev-agora-provisioning.sh
           curl -fsS -u aloop:test "$url/inbox" -o /dev/null

@@ -4,10 +4,12 @@ set -euo pipefail
 namespace=${1:?supply the dev namespace}
 migrating=false
 namespace_ready=
+provisioning_version=
 if [[ $namespace == aloop ]]; then
   if [[ -z $(kubectl get namespace aloop --ignore-not-found -o name) ]]; then
     kubectl create namespace aloop
   fi
+  provisioning_version=$(bash agora-provisioning-version.sh)
   claim=$(kubectl -n aloop get pvc aloop-data --ignore-not-found -o json)
   namespace_ready=$(jq -r '.metadata.annotations["aloop.kelos.dev/namespace-ready"] // empty' <<< "$claim")
   if [[ $namespace_ready != true ]]; then
@@ -22,13 +24,30 @@ if [[ $namespace == aloop ]]; then
   fi
 fi
 
-if [[ -n ${ALOOP_MCP_NAMESPACE:-} ]]; then
+if [[ -n ${ALOOP_MCP_NAMESPACE:-} || -n $provisioning_version ]]; then
   # Keep the opt-in configuration out of subsequent runs from this checkout.
   umask 077
   directory=$(mktemp -d)
   trap 'rm -rf "$directory"' EXIT
   mkdir "$directory/dev"
-  cp *.sh *.yaml codex "$directory/dev/"
+  cp -R *.sh *.yaml codex aloop.json agora-tls "$directory/dev/"
+  cd "$directory/dev"
+fi
+
+if [[ -n $provisioning_version ]]; then
+  kustomize edit add component agora-tls
+  kustomize edit add patch --patch "apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aloop-agora
+spec:
+  template:
+    metadata:
+      annotations:
+        kelos.dev/agora-provisioning-version: \"$provisioning_version\""
+fi
+
+if [[ -n ${ALOOP_MCP_NAMESPACE:-} ]]; then
   # Reject invalid targets before writing a ConfigMap or interrupting a running agent.
   origins=${ALOOP_MCP_APPROVED_ORIGINS:-'{}'}
   if ! jq -e --argjson origins "$origins" '
@@ -46,11 +65,11 @@ if [[ -n ${ALOOP_MCP_NAMESPACE:-} ]]; then
       ] | join(" "))
     } |
     .artifacts = {origins: $origins}
-  ' aloop.json > "$directory/dev/aloop.json" 2>/dev/null; then
+  ' aloop.json > "$directory/aloop.json" 2>/dev/null; then
     echo 'ALOOP_MCP_APPROVED_ORIGINS must map names to HTTPS DNS origins without credentials, ports or paths' >&2
     exit 1
   fi
-  cd "$directory/dev"
+  mv "$directory/aloop.json" aloop.json
   credentials_namespace=$namespace
   if [[ $migrating == true ]]; then
     # After the verified copy, cleanup can already have removed the source Secret.

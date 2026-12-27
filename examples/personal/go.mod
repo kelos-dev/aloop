@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/emersion/go-message v0.18.2
-	github.com/kelos-dev/agora v0.0.0-20261221151719-0fc62e30e302
+	github.com/kelos-dev/agora v0.0.0-20261227131105-088a93f8291e
 	github.com/kelos-dev/aloop v0.0.0-20261217014941-4c742cd3c8aa
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	golang.org/x/net v0.57.0

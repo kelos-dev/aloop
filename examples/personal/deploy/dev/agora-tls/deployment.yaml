@@ -1,0 +1,62 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aloop-agora
+spec:
+  template:
+    spec:
+      containers:
+        - name: agora
+          env:
+            - name: AGORA_ADDR
+              value: "127.0.0.1:18080"
+            - name: AGORA_KELOS_PROVISIONING_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: agora-provisioning
+                  key: token
+          ports: null
+          readinessProbe: null
+        - name: agora-tls
+          image: docker.io/nginxinc/nginx-unprivileged:1.30-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+          command: [nginx, -g, "daemon off;"]
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: https
+              containerPort: 8443
+          readinessProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /healthz
+              port: https
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: agora-tls-config
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+              readOnly: true
+            - name: agora-server-tls
+              mountPath: /etc/agora-tls
+              readOnly: true
+            - name: agora-tls-tmp
+              mountPath: /tmp
+      volumes:
+        - name: agora-tls-config
+          configMap:
+            name: agora-tls-config
+        - name: agora-server-tls
+          secret:
+            secretName: agora-server-tls
+            defaultMode: 0440
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+        - name: agora-tls-tmp
+          emptyDir: {}

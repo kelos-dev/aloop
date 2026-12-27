@@ -1,0 +1,24 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+configMapGenerator:
+  - name: agora-tls-config
+    files:
+      - nginx.conf
+    options:
+      labels:
+        app.kubernetes.io/name: aloop-agora
+patches:
+  - path: deployment.yaml
+  - patch: |-
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: aloop-agora
+      spec:
+        ports:
+          - port: 80
+            name: http
+            targetPort: http
+          - port: 443
+            name: https
+            targetPort: https
