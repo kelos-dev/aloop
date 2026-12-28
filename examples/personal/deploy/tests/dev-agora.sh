@@ -1,45 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-test "$(kubectl get service aloop-agora -o jsonpath='{.spec.type}')" = ClusterIP
-kubectl exec deployment/aloop-agora -- sh -ec '
-  AGORA_TOKEN=$(agora-server create probe)
-  export AGORA_TOKEN AGORA_URL=http://127.0.0.1:8080
-  message=$(agora send --key probe aloop "Check mailbox delivery")
-  for i in $(seq 1 30); do
-    if agora read "${message%% *}" | grep -qx "aloop acknowledged"; then
-      exit 0
-    fi
-    sleep 1
-  done
-  echo "aloop did not acknowledge the probe" >&2
-  exit 1
+kubectl get secret aloop-credentials -o json | jq -e '.data | has("AGORA_TOKEN") | not' >/dev/null
+kubectl exec deployment/aloop -- node -e '
+  const assert = require("node:assert/strict");
+  const config = require("/etc/aloop/aloop.json");
+  assert.equal(config.agora_url, undefined);
+  assert.doesNotMatch(config.prompt, /agora/i);
+  assert.equal(process.env.AGORA_TOKEN, undefined);
 '
-
-# The agent must keep using its issued credential after a server restart.
-kubectl rollout restart deployment/aloop-agora
-kubectl rollout status deployment/aloop-agora --timeout=3m
-bash check-agora.sh aloop | grep -q '^probe[[:space:]]'
-
-kubectl exec -i deployment/aloop -- node --input-type=module <<'NODE'
-import assert from "node:assert/strict";
-
-const response = await fetch("http://aloop-agora/mcp", {
-  method: "POST",
-  headers: {
-    Authorization: `Bearer ${process.env.AGORA_TOKEN}`,
-    Accept: "application/json, text/event-stream",
-    "Content-Type": "application/json",
-    "MCP-Protocol-Version": "2025-11-25",
-  },
-  body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_agents", arguments: {} } }),
-  signal: AbortSignal.timeout(5000),
-});
-assert.equal(response.status, 200);
-const { self, agents } = (await response.json()).result.structuredContent;
-assert.equal(self, "aloop");
-assert.ok(agents.some(agent => agent.handle === "probe"));
-NODE
 
 # Exercise both packaged binaries without creating test mailboxes on the dev server.
 kubectl exec -i deployment/aloop -- sh -eu <<'SH'

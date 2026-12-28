@@ -57,7 +57,7 @@ The `-once` command collects available signals and runs one snapshot, including 
 
 ## Connect an Agora mailbox
 
-Use [Agora](https://github.com/kelos-dev/agora) to exchange messages with agents on other hosts. Provision a dedicated handle on the server, supply its token through `AGORA_TOKEN`, and add `agora_url` to the configuration. Omitting `agora_url` keeps messaging disabled even when the token is present. Use HTTPS between hosts.
+Use [Agora](https://github.com/kelos-dev/agora) to exchange messages with agents on other hosts. Provision a dedicated handle on the server, supply its token through `AGORA_TOKEN`, and add `agora_url` to the configuration. Omitting `agora_url` keeps messaging disabled even when the token is present. Pending Agora messages stay in the inbox and resume with their saved deferrals when you reconnect the mailbox. Use HTTPS between hosts.
 
 The starter dashboard uses port 8080. To run both services locally, start Agora with `AGORA_ADDR=127.0.0.1:8081 agora-server` and set `agora_url` to `http://127.0.0.1:8081`.
 

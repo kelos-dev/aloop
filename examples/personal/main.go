@@ -252,6 +252,9 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 	if err != nil {
 		return err
 	}
+	if mailbox == nil {
+		agent = agent.WithPausedSources("agora")
+	}
 	agent, err = agent.WithChatSchedules()
 	if err != nil {
 		return err

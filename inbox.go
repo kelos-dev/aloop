@@ -4,6 +4,7 @@ package aloop
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -133,7 +134,7 @@ func (i *Inbox) append(source, cursor string, batch []Entry) error {
 	return err
 }
 
-func (i *Inbox) snapshot(now time.Time) ([]Entry, error) {
+func (i *Inbox) snapshot(now time.Time, pausedSources ...string) ([]Entry, error) {
 	var batch []Entry
 	ready := false
 	err := i.db.View(func(tx *bolt.Tx) error {
@@ -141,6 +142,9 @@ func (i *Inbox) snapshot(now time.Time) ([]Entry, error) {
 			var p PendingSignal
 			if err := json.Unmarshal(v, &p); err != nil {
 				return err
+			}
+			if slices.Contains(pausedSources, p.Source) {
+				return nil
 			}
 			ready = ready || !p.Deferred || (!p.Until.IsZero() && !p.Until.After(now))
 			batch = append(batch, p.Entry)

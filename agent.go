@@ -43,6 +43,7 @@ type Agent struct {
 	specs       map[string]ToolSpec
 	chatReads   map[string]chatToolSpec
 
+	pausedSources    []string
 	scheduledLookups map[string]chatToolSpec
 }
 
@@ -81,6 +82,13 @@ func New(inbox *Inbox, prompt string, location *time.Location, triage Triage, wo
 		a.specs[t.Name] = t
 	}
 	return a, nil
+}
+
+// WithPausedSources returns a copy that excludes the named sources from signal
+// snapshots. Collection continues and pending entries retain their deadlines.
+func (a Agent) WithPausedSources(sources ...string) *Agent {
+	a.pausedSources = slices.Clone(sources)
+	return &a
 }
 
 // Triage routes a complete inbox snapshot according to the standing prompt.
@@ -190,7 +198,7 @@ func (a *Agent) RunOnce(ctx context.Context, sources ...SignalSource) error {
 
 func (a *Agent) runSignals(ctx context.Context) error {
 	now := time.Now().In(a.location)
-	batch, err := a.inbox.snapshot(now)
+	batch, err := a.inbox.snapshot(now, a.pausedSources...)
 	if err != nil || len(batch) == 0 {
 		return err
 	}

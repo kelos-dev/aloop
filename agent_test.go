@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -116,6 +117,62 @@ func TestTimedDeferralAndInvalidPartition(t *testing.T) {
 		if err != nil || len(got) != tc.want {
 			t.Fatalf("snapshot %v %v", got, err)
 		}
+	}
+}
+
+func TestPausedSourcesPreservePendingWork(t *testing.T) {
+	inbox, err := OpenInbox(filepath.Join(t.TempDir(), "inbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbox.Close()
+	if err := inbox.Append(
+		Entry{ID: "request", Source: "peer", Summary: "Review request"},
+		Entry{ID: "reminder", Source: "peer", Summary: "Follow up"},
+	); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	until := now.Add(time.Hour)
+	if err := inbox.settle(now, nil, []Deferral{{ID: "reminder", Until: &until}}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := inbox.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inbox.Append(Entry{ID: "mail", Source: "email", Summary: "Save for digest"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := inbox.settle(now, nil, []Deferral{{ID: "mail"}}); err != nil {
+		t.Fatal(err)
+	}
+	triage := replies(t, `{"run":["digest","mail"]}`, `{"dismiss":["request","reminder"]}`)
+	worker := replies(t, `{"done":["digest","mail"]}`)
+	agent, err := New(inbox, "Send digest", time.UTC, PromptTriage(triage), worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paused := agent.WithPausedSources("peer")
+	// A ready peer request must not wake deferred mail.
+	if err := paused.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := inbox.Append(Entry{ID: "digest", Source: "clock", Summary: "Digest due"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := paused.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	after, err := inbox.Status()
+	if err != nil || !slices.Equal(after.Pending, before.Pending) {
+		t.Fatalf("pending after digest: %v, error: %v", after.Pending, err)
+	}
+	if err := agent.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := inbox.Status(); err != nil || len(status.Pending) != 0 {
+		t.Fatalf("pending after resuming: %v, error: %v", status.Pending, err)
 	}
 }
 

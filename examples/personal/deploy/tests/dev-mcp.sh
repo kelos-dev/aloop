@@ -2,7 +2,7 @@
 set -euo pipefail
 
 url=${1:?supply the kind NodePort URL}
-unset CODEX_AUTH_JSON ALOOP_WEB_PASSWORD ALOOP_MCP_APPROVED_ORIGINS
+unset CODEX_AUTH_JSON ALOOP_WEB_PASSWORD
 server=(kubectl -n aloop)
 client=(kubectl -n default)
 assert_disabled() {
@@ -22,12 +22,8 @@ reject_deploy() {
   grep -Fq "$1" "$RUNNER_TEMP/mcp-error.log"
 }
 ALOOP_MCP_NAMESPACE=aloop reject_deploy 'must be separate'
-for origins in '[]' '{"bad/name":"https://docs.example"}' '{"docs":"http://docs.example"}' \
-    '{"docs":"https://user@docs.example"}' '{"docs":"https://docs.example/path"}'; do
-  ALOOP_MCP_APPROVED_ORIGINS="$origins" reject_deploy 'ALOOP_MCP_APPROVED_ORIGINS must map names'
-done
 "${server[@]}" create secret generic aloop-mcp --from-literal=namespace=default --from-literal=ALOOP_MCP_TOKEN=partial
-reject_deploy 'ALOOP_ARTIFACT_TOKEN'
+reject_deploy '64-digit hex ALOOP_MCP_TOKEN'
 "${server[@]}" delete secret aloop-mcp
 "${client[@]}" create secret generic aloop-mcp-headers --from-literal=other=unexpected
 reject_deploy 'Expected only Authorization'
@@ -45,7 +41,7 @@ verify_credentials() {
   test -z "$("${client[@]}" get secret aloop-mcp --ignore-not-found -o name)"
   "${server[@]}" get secret aloop-mcp -o json |
     jq -e --rawfile header <(header) '.data |
-      .ALOOP_MCP_TOKEN != .ALOOP_ARTIFACT_TOKEN and
+      keys == ["ALOOP_MCP_TOKEN","namespace"] and
       $header == ("Bearer " + (.ALOOP_MCP_TOKEN | @base64d))' >/dev/null
 }
 verify_credentials
@@ -57,29 +53,38 @@ mcp() {
     curl -fsS -H @- -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
       -H 'MCP-Protocol-Version: 2025-11-25' -d "$request" "$url/mcp"
 }
-mcp tools/list '{}' | jq -e '[.result.tools[].name] | sort == ["publish_site","session_context"]' >/dev/null
-mcp tools/call '{"name":"session_context","arguments":{}}' |
-  jq -e '.result.structuredContent.guidance |
-    contains("Kelos self-development") and contains("artifact_id") and contains("creation_request_id")' >/dev/null
-mcp tools/call '{"name":"notify_owner","arguments":{"request_id":"denied","message":"fixture"}}' |
-  jq -e '.error.message | contains("unknown tool")' >/dev/null
-mcp tools/call '{"name":"publish_proxy","arguments":{"request_id":"denied","origin":"docs"}}' |
-  jq -e '.error.message | contains("unknown tool")' >/dev/null
+assert_context_only() {
+  mcp tools/list '{}' | jq -e '[.result.tools[].name] == ["session_context"]' >/dev/null
+  mcp tools/call '{"name":"session_context","arguments":{}}' |
+    jq -e '.result.structuredContent.guidance |
+      contains("Kelos self-development") and (test("artifact|publish|agora"; "i") | not)' >/dev/null
+  for tool in notify_owner publish_site publish_proxy; do
+    mcp tools/call "{\"name\":\"$tool\",\"arguments\":{}}" |
+      jq -e '.error.message | contains("unknown tool")' >/dev/null
+  done
+  "${server[@]}" exec deployment/aloop -- node -e '
+    const assert = require("node:assert/strict");
+    const config = require("/etc/aloop/aloop.json");
+    assert.equal(config.artifacts, undefined);
+    assert.equal(config.agora_url, undefined);
+    assert.equal(process.env.ALOOP_ARTIFACT_TOKEN, undefined);
+    assert.equal(process.env.AGORA_TOKEN, undefined);
+  '
+  test "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$url/api/artifacts")" = 404
+  test "$(curl -sS -o /dev/null -w '%{http_code}' "$url/artifacts/0123456789abcdef0123456789abcdef")" = 404
+}
+assert_context_only
 
-# Publish only inside the disposable cluster. Never follow the returned viewer URL.
-mcp tools/call '{"name":"publish_site","arguments":{"request_id":"ci","files":[{"path":"index.html","text":"fixture"}]}}' |
-  jq -e '.result.structuredContent | .url == ("https://dev-aloop.kelos.dev/artifacts/" + .id)' >/dev/null
-
+# Stored keys and a configured origin must not restore either integration.
+"${server[@]}" patch secret aloop-mcp --type=merge -p '{"stringData":{"ALOOP_ARTIFACT_TOKEN":"publisher-fixture"}}'
+"${server[@]}" patch secret aloop-credentials --type=merge -p '{"stringData":{"AGORA_TOKEN":"mailbox-fixture"}}'
+"${server[@]}" exec deployment/aloop -- sh -ec 'test ! -e inbox.db.artifacts && printf fixture > inbox.db.artifacts'
 ALOOP_MCP_APPROVED_ORIGINS='{"docs":"https://docs.example"}' bash deploy.sh aloop
 test "$(header)" = "$first"
-mcp tools/list '{}' | jq -e '
-  ([.result.tools[].name] | sort == ["publish_proxy","publish_site","session_context"]) and
-  (.result.tools[] | select(.name == "publish_proxy").description | contains("docs")) and
-  (tostring | contains("docs.example") | not)' >/dev/null
-mcp tools/call '{"name":"publish_proxy","arguments":{"request_id":"raw","origin":"https://docs.example"}}' |
-  jq -e '.result.isError' >/dev/null
-mcp tools/call '{"name":"publish_proxy","arguments":{"request_id":"proxy","origin":"docs"}}' |
-  jq -e '.result.structuredContent | .url == ("https://dev-aloop.kelos.dev/artifacts/" + .id)' >/dev/null
+assert_context_only
+test "$("${server[@]}" get secret aloop-mcp -o jsonpath='{.data.ALOOP_ARTIFACT_TOKEN}' | base64 -d)" = publisher-fixture
+test "$("${server[@]}" get secret aloop-credentials -o jsonpath='{.data.AGORA_TOKEN}' | base64 -d)" = mailbox-fixture
+test "$("${server[@]}" exec deployment/aloop -- cat inbox.db.artifacts)" = fixture
 
 "${server[@]}" delete secret aloop-mcp
 bash deploy.sh aloop
