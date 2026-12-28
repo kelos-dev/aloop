@@ -2,7 +2,7 @@
 
 ## When the worker wakes
 
-A signal source appends a short summary and a reference to the original record. Triage evaluates all pending entries together against the standing prompt. It assigns each entry one of three dispositions.
+A signal source appends a short summary and a reference to the original record. Triage evaluates pending entries from active sources together against the standing prompt. It assigns each entry one of three dispositions.
 
 | Disposition | Triage recommendation |
 | --- | --- |
@@ -13,6 +13,8 @@ A signal source appends a short summary and a reference to the original record. 
 If any entry receives **Run**, the worker gets the entire snapshot and the triage recommendations. For example, an email moving a deadline and a daily timer can arrive together. The worker can read the email, update the task and send a digest with the revised date. An email arriving during that work waits for the next snapshot.
 
 One worker runs at a time. It can use tools across up to 32 model steps before marking entries in its snapshot done or deferred. Deferring an entry again without a new time preserves a wake time that was outstanding at the start of the run.
+
+Use `agent = agent.WithPausedSources("source-name")` to exclude a source from snapshots without settling its entries. Paused entries retain their deadlines and cannot trigger a run. The pause applies to signal processing. Stop the corresponding collector separately to prevent new deliveries.
 
 ## Scheduled chat notifications
 

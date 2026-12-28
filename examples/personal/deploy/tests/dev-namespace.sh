@@ -34,19 +34,21 @@ test "$("${source_k[@]}" get deployment aloop -o jsonpath='{.spec.replicas}')" =
 test -z "$("${source_k[@]}" get service aloop --ignore-not-found -o name)"
 test -z "$("${target_k[@]}" get deployment aloop --ignore-not-found -o name)"
 
-export KELOS_NAMESPACE=default
-enrollment_digest() {
-  kubectl -n "$1" get secret agora-enrollment -o json |
-    jq -er '.data | select(keys == ["token"]) | .token | select(length > 0)' | sha256sum
+# Stand in for the independently managed service during both kinds of rollout.
+test -z "$("${source_k[@]}" get deployment/aloop-agora service/aloop-agora pvc/aloop-agora-data secret/agora-enrollment --ignore-not-found -o name)"
+"${target_k[@]}" create service clusterip aloop-agora --tcp=443:8443
+"${target_k[@]}" create secret generic agora-enrollment --from-literal=token=fixture
+shared_versions() {
+  "${target_k[@]}" get service/aloop-agora secret/agora-enrollment -o jsonpath='{.items[*].metadata.resourceVersion}'
 }
+versions=$(shared_versions)
 
 # Resume after source credential cleanup using the copied dashboard password.
 test -z "$("${target_k[@]}" get secret aloop-mcp --ignore-not-found -o name)"
 test -z "$("${source_k[@]}" get secret aloop-mcp-headers --ignore-not-found -o name)"
 "${source_k[@]}" delete secret aloop-credentials
 ALOOP_WEB_PASSWORD= ALOOP_MCP_NAMESPACE=default bash deploy.sh aloop
-enrollment=$(enrollment_digest aloop)
-test "$(enrollment_digest "$KELOS_NAMESPACE")" = "$enrollment"
+test "$(shared_versions)" = "$versions"
 test "$("${target_k[@]}" get svc aloop -o jsonpath='{.spec.ports[0].nodePort}')" = 30086
 test "$("${target_k[@]}" get deployment aloop -o jsonpath='{.status.readyReplicas}')" = 1
 test "$("${target_k[@]}" get secret aloop-codex-recovery -o json | jq -cS .data)" = "$backup"
@@ -60,6 +62,7 @@ test -z "$(kubectl get pods -A -l "aloop.kelos.dev/copy-source=$source_id" -o na
 bash deploy.sh aloop
 "${target_k[@]}" delete secret aloop-mcp
 "${source_k[@]}" delete secret aloop-mcp-headers
-test "$(enrollment_digest aloop)" = "$enrollment"
-test "$(enrollment_digest "$KELOS_NAMESPACE")" = "$enrollment"
+test "$(shared_versions)" = "$versions"
+test -z "$("${source_k[@]}" get secret/agora-enrollment --ignore-not-found -o name)"
+test -z "$("${target_k[@]}" get deployment/aloop-agora pvc/aloop-agora-data --ignore-not-found -o name)"
 test "$("${target_k[@]}" exec deployment/aloop -- cat /var/lib/aloop/codex/auth.json)" = "$newer"

@@ -29,27 +29,10 @@ if [[ -n ${ALOOP_MCP_NAMESPACE:-} ]]; then
   trap 'rm -rf "$directory"' EXIT
   mkdir "$directory/dev"
   cp *.sh *.yaml codex "$directory/dev/"
-  # Reject invalid targets before writing a ConfigMap or interrupting a running agent.
-  origins=${ALOOP_MCP_APPROVED_ORIGINS:-'{}'}
-  if ! jq -e --argjson origins "$origins" '
-    select($origins | type == "object" and all(to_entries[];
-      (.key | test("\\A[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}\\z")) and
-      (.value | length <= 261 and test("\\Ahttps://([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?\\z"))
-    )) |
-    .mcp = {
-      public_origin: "https://dev-aloop.kelos.dev",
-      shared_context: ([
-        "Kelos self-development artifacts are private to signed-in dashboard users.",
-        "Publish only with user authorization. Exclude secrets and personal data. Use only approved proxy names.",
-        "Keep request IDs private. Use a fresh random request_id per write and reuse it only for identical retries.",
-        "Coordinate updates with the publisher. Stop an update unless you have the creation receipt and the tool advertises both artifact_id and creation_request_id."
-      ] | join(" "))
-    } |
-    .artifacts = {origins: $origins}
-  ' aloop.json > "$directory/dev/aloop.json" 2>/dev/null; then
-    echo 'ALOOP_MCP_APPROVED_ORIGINS must map names to HTTPS DNS origins without credentials, ports or paths' >&2
-    exit 1
-  fi
+  jq '.mcp = {
+    public_origin: "https://dev-aloop.kelos.dev",
+    shared_context: "Aloop dev provides read-only guidance for Kelos self-development. Keep credentials and personal data private."
+  }' aloop.json > "$directory/dev/aloop.json"
   cd "$directory/dev"
   credentials_namespace=$namespace
   if [[ $migrating == true ]]; then
@@ -65,13 +48,9 @@ if [[ $migrating == true ]]; then
 fi
 
 kustomize edit set namespace "$namespace"
-bash prepare-enrollment.sh "$namespace" "${KELOS_NAMESPACE:-$namespace}"
-kubectl -n "$namespace" apply -k . -l app.kubernetes.io/name=aloop-agora
-kubectl -n "$namespace" rollout status deployment/aloop-agora --timeout=5m
 bash prepare-credentials.sh "$namespace"
 kubectl -n "$namespace" apply -k .
 kubectl -n "$namespace" rollout status deployment/aloop --timeout=5m
-bash check-agora.sh "$namespace" >/dev/null
 if [[ -n ${ALOOP_MCP_NAMESPACE:-} ]]; then
   bash provision-headers.sh "$namespace" "$ALOOP_MCP_NAMESPACE" "$directory/Authorization"
 fi

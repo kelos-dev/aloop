@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/kelos-dev/aloop"
 )
 
 func TestE2EOneShotUsesConfiguredRolesAndReopensInbox(t *testing.T) {
@@ -31,11 +33,11 @@ func TestE2EOneShotUsesConfiguredRolesAndReopensInbox(t *testing.T) {
 			return
 		}
 		var snapshot struct {
-			Inbox []struct{ ID string }
+			Inbox []aloop.Entry
 			Now   time.Time
 			Tools map[string]json.RawMessage
 		}
-		if err := json.Unmarshal([]byte(request.Messages[1].Content), &snapshot); err != nil || len(snapshot.Inbox) != 1 {
+		if err := json.Unmarshal([]byte(request.Messages[1].Content), &snapshot); err != nil || len(snapshot.Inbox) != 1 || snapshot.Inbox[0].Source != "schedule" {
 			t.Error("expected one daily entry")
 			return
 		}
@@ -67,6 +69,17 @@ func TestE2EOneShotUsesConfiguredRolesAndReopensInbox(t *testing.T) {
 		Maildir: dir, Timezone: "Asia/Tokyo", DailyAt: "00:00",
 		Inbox: filepath.Join(dir, "state"), Notifications: filepath.Join(dir, "out"),
 	}
+	inbox, err := aloop.OpenInbox(cfg.Inbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := aloop.Entry{ID: "agora:d1", Source: "agora", Ref: "m1", Summary: "Pending request"}
+	if err := inbox.Append(message); err != nil {
+		t.Fatal(err)
+	}
+	if err := inbox.Close(); err != nil {
+		t.Fatal(err)
+	}
 	data, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -75,6 +88,7 @@ func TestE2EOneShotUsesConfiguredRolesAndReopensInbox(t *testing.T) {
 	if err = os.WriteFile(file, data, 0600); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("GOOGLE_OAUTH_CLIENT_JSON", "")
 	t.Setenv("TODOIST_API_TOKEN", "")
 	t.Setenv("AGORA_TOKEN", "unused-without-agora-url")
 	t.Setenv("OPENAI_API_KEY", "")
@@ -91,6 +105,15 @@ func TestE2EOneShotUsesConfiguredRolesAndReopensInbox(t *testing.T) {
 	}
 	if got := calls.Load(); got != 2 {
 		t.Fatalf("model calls %d", got)
+	}
+	inbox, err = aloop.OpenInbox(cfg.Inbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbox.Close()
+	status, err := inbox.Status()
+	if err != nil || len(status.Pending) != 1 || status.Pending[0] != (aloop.PendingSignal{Entry: message}) {
+		t.Fatalf("pending without a mailbox: %v, error: %v", status.Pending, err)
 	}
 }
 

@@ -5,7 +5,7 @@ After CI passes on a push to `main`, **Deploy to Dev** publishes an amd64/arm64 
 The first deployment needs the following setup.
 
 1. Make `DEV_CLUSTER_KUBECONFIG`, `CLOUDFLARE_ACCESS_CLIENT_ID`, and `CLOUDFLARE_ACCESS_CLIENT_SECRET` available to GitHub Actions in the `dev` environment. Use the same kubeconfig format and Cloudflare Access endpoint as Kelos.
-2. The deploy workflow creates the dedicated namespace `aloop`. Both deployment and token refresh use it. To use another existing namespace, set the GitHub `dev` environment variable `ALOOP_NAMESPACE`. The cluster needs to provision two 1 GiB volumes and pull `ghcr.io/kelos-dev/aloop`. For a private image, configure pull credentials on the namespace's default service account.
+2. The deploy workflow creates the dedicated namespace `aloop`. Both deployment and token refresh use it. To use another existing namespace, set the GitHub `dev` environment variable `ALOOP_NAMESPACE`. The cluster needs to provision one 1 GiB volume and pull `ghcr.io/kelos-dev/aloop`. For a private image, configure pull credentials on the namespace's default service account.
 3. Set the GitHub `dev` environment secret `CODEX_AUTH_JSON` to a Codex login file. To give the pod its own refreshable login, sign in with `CODEX_HOME="$dev_codex_home" codex login -c 'cli_auth_credentials_store="file"'` using a separate directory, then run `gh secret set CODEX_AUTH_JSON --env dev < "$dev_codex_home/auth.json"`. Set `ALOOP_WEB_PASSWORD` for private views. [Session MCP in dev](#session-mcp-in-dev) requires this password. The workflow applies each supplied key to the Kubernetes secret `aloop-credentials`. If you leave the GitHub password unset, you can manage `ALOOP_WEB_PASSWORD` directly in the Kubernetes Secret. Redeploy after replacing the login or password.
 4. Include `kelos-dev/aloop` in the `kelos-secret-manager` GitHub App installation and make `KELOS_SECRET_MANAGER_APP_ID` and `KELOS_SECRET_MANAGER_PRIVATE_KEY` available to the `dev` workflow. It requests an installation token scoped to aloop with **Environments: write** permission.
 
@@ -24,77 +24,64 @@ The dev hostname forwards to NodePort `30086` on Service `aloop`, which sends HT
 **Deploy to Dev** explicitly sets `ALOOP_MCP_NAMESPACE=default` when deploying
 Aloop in `aloop`. This enables [Streamable HTTP](../MCP.md) at
 `https://dev-aloop.kelos.dev/mcp`. Sessions can read public self-development
-guidance with `session_context` and publish [private static sites](../README.md#private-web-artifacts)
-with `publish_site`. Viewer links require dashboard sign-in. Keep personal data
-and credentials out of artifacts.
+guidance with `session_context`, the only tool on this endpoint. Running
+`deploy.sh` without `ALOOP_MCP_NAMESPACE` or using an alternate Aloop
+namespace in the workflow leaves MCP off.
 
-Dev has no proxy targets by default. To enable `publish_proxy`, set the GitHub
-`dev` environment variable `ALOOP_MCP_APPROVED_ORIGINS` to a JSON object mapping
-approved names to HTTPS origins, then run **Deploy to Dev** and refresh tool
-discovery. For example, `{"docs":"https://docs.example"}` illustrates the format
-with a synthetic target. Only approve dedicated public DNS hosts whose entire
-path space is safe to expose. Use lowercase hostnames without credentials,
-ports, paths, queries or fragments. Treat the mapping as public. It can appear
-in workflow logs and is stored in the server ConfigMap. MCP advertises and
-accepts only the configured names. The [proxy restrictions](../README.md#publish-a-live-proxy-or-revoke-a-link)
-apply to every request. Unset the variable or set it to `{}` and redeploy to
-disable proxy publication and stop serving existing proxies.
+Dev omits `artifacts`. Both the publisher API and the viewer are unavailable,
+including for existing links. Aloop leaves `inbox.db.artifacts` on the
+persistent volume untouched. The workflow ignores `ALOOP_MCP_APPROVED_ORIGINS`
+and leaves any stored publisher key in place without injecting it into the Pod.
+The [personal sample](../README.md#private-web-artifacts) supports opting in
+to artifacts separately.
 
 1. Configure the dashboard password as above. The HTTPS gateway must forward
    Authorization, MCP headers, Host and Fetch Metadata. Disable caching and
    redact credentials in logs. Send MCP requests without an Origin or query.
 2. Let **Deploy to Dev** build the image and roll out Aloop. It creates or reuses
-   the Secret `aloop/aloop-mcp` with two independent random 32-byte tokens
-   encoded as lowercase hex and the destination `namespace`. Only Aloop gets
-   both `ALOOP_MCP_TOKEN` and `ALOOP_ARTIFACT_TOKEN`. The latter authenticates
-   the publisher API. Neither needs a GitHub secret. An incomplete pair, a
-   destination mismatch or reuse of the password stops deployment.
-3. After rollout the workflow requires exactly `session_context` and
-   `publish_site`, plus `publish_proxy` only for a nonempty origin map.
+   the Secret `aloop/aloop-mcp` with a random 32-byte `ALOOP_MCP_TOKEN`
+   encoded as lowercase hex and the destination `namespace`. A malformed
+   token, a destination mismatch or reuse of the password stops deployment.
+3. After rollout the workflow requires exactly `session_context`.
    It checks discovery inside the pod with the staged header before writing
    `default/aloop-mcp-headers`. Its sole key is `Authorization`, with `Bearer `
    followed by the exact MCP token without a newline. The workflow takes
    ownership of this key even for a manually created Secret. Stop any other
    writer first. Kelos turns every key into a header. Never reference the
    server Secret from a Session.
-4. Wait for this deployment and discovery check to succeed before attaching
-   the [Kelos AgentConfig](https://github.com/kelos-dev/kelos/blob/main/self-development/README.md#aloop-mcp)
-   to self-development Sessions and webhook workers in `default`. Verify
-   discovery from a Session without publishing.
+4. After rollout, configure the Session AgentConfig in `default` to use
+   the dev MCP endpoint and `aloop-mcp-headers`. Verify that authenticated
+   `tools/list` from a Session returns only `session_context`.
 
 Anyone able to read Secrets or create workloads in `default` may obtain the
-bearer. All holders can publish artifacts. Protect worker configuration,
-volumes and Pod specs. No additional RBAC grants are required by Sessions.
+bearer. Protect worker configuration, volumes and Pod specs. No additional
+RBAC grants are required by Sessions.
 
-For rotation, detach the AgentConfig from affected Sessions, delete
-`aloop/aloop-mcp` and rerun **Deploy to Dev**. The Secret version triggers
-a pod restart and the workflow updates the header. Reattach the AgentConfig
-to reload it. If the header update fails, retry the deployment before reattaching.
-
-Running `deploy.sh` without `ALOOP_MCP_NAMESPACE` or using an alternate
-Aloop namespace in the workflow leaves MCP and publishing off. To disable
-them, detach clients, remove the workflow export and redeploy. Delete both
-Secrets separately to retire the tokens. Disabling leaves the artifact
-store on the persistent volume.
+For rotation, detach the AgentConfig from affected Sessions, replace only
+`ALOOP_MCP_TOKEN` in `aloop/aloop-mcp` and rerun **Deploy to Dev**. The Secret
+version triggers a pod restart and the workflow updates the header. Reattach
+the AgentConfig to reload it. If the header update fails, retry the deployment
+before reattaching.
 
 ## Agora in dev
 
-CI and **Deploy to Dev** run `make image AGORA_REF=main`. Each build resolves `github.com/kelos-dev/agora@main` once and uses that source for the server and CLI on every architecture. The personal agent's Go client stays pinned in [the sample module](../go.mod).
+The dev agent has no Agora mailbox configured. It does not receive, acknowledge
+or send messages, register messaging tools or provision a mailbox credential.
+An existing `AGORA_TOKEN` in `aloop-credentials` stays in the Secret and is
+not injected into the Pod.
 
-The deployment starts one `aloop-agora` replica with its own SQLite volume, `aloop-agora-data`. The agent connects to the internal Service at `http://aloop-agora`. Other pods in the cluster can use `http://aloop-agora.aloop.svc` with the default namespace setting. Agora has no public route.
+Omitting `agora_url` stops new deliveries. Pausing previously collected
+signals also requires an image with support for pausing inbox sources.
+These signals remain visible in the inbox with their deferrals intact.
+They cannot wake the worker or join other work while the mailbox is disabled.
 
-After `/healthz` succeeds, the workflow provisions the `aloop` identity and stores its token in the `AGORA_TOKEN` key of the Kubernetes Secret `aloop-credentials`. Redeployments reuse that token. The workflow checks authenticated access from the agent pod. No Agora credential is needed in GitHub.
+Kelos Sessions use a separately managed `aloop-agora` service. Its operator
+manages TLS, provisioning, storage and any `agora-enrollment` Secrets needed
+by the server and its clients. Aloop rollouts leave these resources alone.
+The image still packages the Agora CLI and server for independent use.
 
-The dev workflow enables token-based MCP self-registration. It generates one `agora-enrollment` Secret in the Aloop namespace and copies only its `token` key to the existing Kelos namespace (`default` unless the GitHub `dev` variable `KELOS_NAMESPACE` is set). Running `deploy.sh` directly keeps the Secret local unless you set `KELOS_NAMESPACE`. Restrict access to trusted workers. Anyone with the token can create mailboxes.
-
-Kelos Sessions mount that key and pass it to `agora mcp` as `AGORA_ENROLLMENT_TOKEN`. Each Session keeps its own mailbox credential on its volume. To rotate enrollment, replace the source Secret's `token` and rerun **Deploy to Dev**. This restarts Agora and updates the Kelos copy. Existing mailbox credentials remain valid. Deleting a Session does not disable its mailbox.
-
-To verify the agent's access without displaying its credential, run the following command.
-
-```sh
-kubectl -n aloop exec deployment/aloop -- env AGORA_URL=http://aloop-agora agora agents
-```
-
-For peers that need a fixed handle, run `agora-server create HANDLE` inside `deployment/aloop-agora` and capture its output privately. The command prints the credential once. If the agent's token is lost, remove only the `AGORA_TOKEN` key from `aloop-credentials` and rerun **Deploy to Dev**. The workflow issues a replacement token for the existing handle.
-
-The image also includes `agora mcp` for clients that register their own mailboxes. Start it over stdio with `--server http://aloop-agora.aloop.svc` and give each Session its own persistent `--state-dir`. This requires registration to be enabled on the server. Clients with an existing mailbox can connect directly to `http://aloop-agora.aloop.svc/mcp` with their own bearer token. Keep `aloop-credentials` private to the personal agent.
+Do not prune the shared resources or apply the HTTP-only `agora.yaml` to
+a server with operator-managed TLS. Keep `prepare-enrollment.sh` out of
+the application rollout. It writes enrollment Secrets and adds a patch
+that requires the `aloop-agora` Deployment in the working Kustomization.
+Running it in `deploy/dev` would leave the application overlay unable to build.
