@@ -26,10 +26,10 @@ func TestInitialLearningWakesIdleWorker(t *testing.T) {
 	worker := modelFunc(func(ctx context.Context, prompt string, input any) (json.RawMessage, error) {
 		check("organizing")
 		data := input.(map[string]any)
-		if prompt != memoryProtocol || data["user_context"] != "Indigo" || data["tools"] != nil {
+		if prompt != contextReviewProtocol || data["user_context"] != "Indigo" || data["tools"] != nil {
 			t.Errorf("unexpected initial learning input %v", data)
 		}
-		return json.RawMessage(`{"facts":[{"key":"indigo","text":"Works on Indigo."}]}`), nil
+		return json.RawMessage(`{"set":[{"key":"indigo","text":"Works on Indigo."}]}`), nil
 	})
 	agent, err = New(db, "Manage mail", time.UTC, PromptTriage(replies(t)), worker)
 	if err != nil {
@@ -84,6 +84,32 @@ func TestInitialLearningWakesIdleWorker(t *testing.T) {
 	}
 }
 
+func TestInitialLearningAfterWaitingChat(t *testing.T) {
+	a := reviewAgent(t, replies(t, `{"set":[]}`)).WithUserContext(func(context.Context) ContextSample {
+		return ContextSample{Data: "Indigo"}
+	})
+	if err := a.inbox.QueueInitialLearning(a.memoryScope(), []string{"Gmail"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.inbox.SendChat("first", "/memory", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"queued", "complete"} {
+		select {
+		case <-a.inbox.wake:
+		default:
+			t.Fatal("missing wakeup for chat or initial review")
+		}
+		if err := a.RunOnce(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		s, err := a.MemorySnapshot()
+		if err != nil || s.Initial == nil || s.Initial.Stage != want {
+			t.Fatalf("expected initial review stage %s", want)
+		}
+	}
+}
+
 func TestInitialLearningOutcomes(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -94,8 +120,9 @@ func TestInitialLearningOutcomes(t *testing.T) {
 	}{
 		{"empty", ContextSample{}, "", "complete", 0},
 		{"unavailable", ContextSample{Unavailable: []string{"Gmail", "Docs"}}, "", "failed", 0},
-		{"partial", ContextSample{Data: "evidence", Unavailable: []string{"Docs"}}, `{"facts":[{"key":"role","text":"Works in design."}]}`, "partial", 1},
-		{"no facts", ContextSample{Data: "evidence"}, `{"facts":[]}`, "complete", 0},
+		{"partial", ContextSample{Data: "evidence", Unavailable: []string{"Docs"}}, `{"set":[{"key":"role","text":"Works in design."}]}`, "partial", 1},
+		{"no facts", ContextSample{Data: "evidence"}, `{"set":[]}`, "complete", 0},
+		{"invalid and duplicate facts", ContextSample{Data: "evidence"}, `{"set":[{"key":"invalid key","text":"Works in design."},{"key":"role","text":"Leads a team."},{"key":"team","text":"Leads a team."}]}`, "complete", 1},
 		{"model failure", ContextSample{Data: "evidence"}, `{"tool":"notify"}`, "failed", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -139,7 +166,7 @@ func TestInitialLearningResumesOnlyForOriginalScope(t *testing.T) {
 	scope := "first"
 	worker := modelFunc(func(context.Context, string, any) (json.RawMessage, error) {
 		scope = "second"
-		return json.RawMessage(`{"facts":[{"key":"project","text":"Discard this."}]}`), nil
+		return json.RawMessage(`{"set":[{"key":"project","text":"Discard this."}]}`), nil
 	})
 	a, err := New(db, "Assist", time.UTC, PromptTriage(replies(t)), worker)
 	if err != nil {
@@ -161,7 +188,7 @@ func TestInitialLearningResumesOnlyForOriginalScope(t *testing.T) {
 	if s, err := a.MemorySnapshot(); err != nil || len(s.Facts) != 0 || s.Initial == nil || !s.Initial.FinishedAt.IsZero() {
 		t.Fatalf("interrupted review: %+v %v", s, err)
 	}
-	a.worker = replies(t, `{"facts":[]}`)
+	a.worker = replies(t, `{"set":[]}`)
 	if err := a.RunOnce(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -177,19 +204,19 @@ func TestInitialLearningCountsOnlyAdditionsAndRevisions(t *testing.T) {
 	}
 	defer db.Close()
 	when := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	if err := db.saveMemory("local", memoryProfile{
+	if err := db.saveReview("local", memoryProfile{
 		Initial: &InitialLearning{Stage: "partial", FinishedAt: when},
 		Facts: []Memory{
 			{Key: "club", Text: "Runs the club.", Source: "user_context", UpdatedAt: when},
 			{Key: "project", Text: "Works on Elm.", Source: "user_context", UpdatedAt: when},
 		},
-	}); err != nil {
+	}, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.QueueInitialLearning("local", []string{"Gmail", "Docs"}); err != nil {
 		t.Fatal(err)
 	}
-	worker := replies(t, `{"facts":[{"key":"club","text":"Runs the club."},{"key":"project","text":"Leads Elm."},{"key":"team","text":"Works on Oak."}]}`)
+	worker := replies(t, `{"set":[{"key":"club","text":"Runs the club."},{"key":"project","text":"Leads Elm."},{"key":"team","text":"Works on Oak."}]}`)
 	a, err := New(db, "Assist", time.UTC, PromptTriage(worker), worker)
 	if err != nil {
 		t.Fatal(err)

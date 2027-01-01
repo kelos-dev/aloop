@@ -1,7 +1,6 @@
 package aloop
 
 import (
-	"context"
 	"errors"
 	"time"
 
@@ -43,60 +42,31 @@ func (i *Inbox) QueueInitialLearning(scope string, sources []string) error {
 	return err
 }
 
-// Run under the inbox worker lock so controls and later learning cannot
-// overwrite the initial review. An interrupted stage resumes on the next run.
-func (a *Agent) runInitialLearning(ctx context.Context) error {
-	if a.memoryScope == nil || a.userContext == nil || ctx.Err() != nil {
-		return nil
-	}
-	scope := a.memoryScope()
-	if scope == "" {
-		return nil
-	}
-	p, err := a.inbox.memory(scope)
-	if err != nil || p.Disabled || p.Initial == nil || !p.Initial.FinishedAt.IsZero() {
-		return err
-	}
-	b := background{scope: scope, profile: p}
-	review := b.profile.Initial
-	review.Stage = "reading"
-	review.Unavailable = nil
-	if err := a.inbox.saveMemory(scope, b.profile); err != nil {
-		return err
-	}
-	sample := a.userContext(ctx)
-	if a.memoryScope() != scope || ctx.Err() != nil {
-		return nil
-	}
-	review.Unavailable = sample.Unavailable
-	var digest string
-	if sample.Data != nil {
-		digest = contextDigest(sample.Data)
-	}
-	success := true
-	if digest != "" && digest != p.Digest {
-		review.Stage = "organizing"
-		if err := a.inbox.saveMemory(scope, b.profile); err != nil {
+// Publish progress without exposing uncommitted changes from the chat step.
+func (i *Inbox) saveInitial(scope string, report *InitialLearning) error {
+	return i.db.Update(func(tx *bolt.Tx) error {
+		p, err := readMemory(tx, scope)
+		if err != nil {
 			return err
 		}
-		limited, cancel := context.WithTimeout(ctx, 30*time.Second)
-		review.Learned, _, success = a.extractFacts(limited, &b, "user_context", sample.Data, "")
-		cancel()
-		if ctx.Err() != nil || a.memoryScope() != scope {
-			return nil
-		}
-		if success {
-			b.profile.Digest = digest
+		p.Initial = report
+		return p.save(tx, scope)
+	})
+}
+
+func (r *InitialLearning) finish(ok bool, changes []MemoryChange) {
+	r.FinishedAt = time.Now().UTC()
+	if !ok {
+		r.Stage = "failed"
+		return
+	}
+	r.Stage = "complete"
+	if len(r.Unavailable) > 0 {
+		r.Stage = "partial"
+	}
+	for _, c := range changes {
+		if c.Action == "Added" || c.Action == "Updated" {
+			r.Learned++
 		}
 	}
-	switch {
-	case !success || (sample.Data == nil && len(review.Unavailable) == len(review.Sources)):
-		review.Stage = "failed"
-	case len(review.Unavailable) > 0:
-		review.Stage = "partial"
-	default:
-		review.Stage = "complete"
-	}
-	review.FinishedAt = time.Now().UTC()
-	return a.inbox.saveMemory(scope, b.profile)
 }

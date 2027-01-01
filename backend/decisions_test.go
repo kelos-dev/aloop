@@ -201,7 +201,7 @@ func TestDecisionRunThreshold(t *testing.T) {
 func TestDecisionsReceivesUserContext(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/chat/completions" {
-			fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"facts\":[{\"key\":\"project\",\"text\":\"Works on Indigo.\"}]}"}}]}`)
+			fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"set\":[{\"key\":\"project\",\"text\":\"Works on Indigo.\"}]}"}}]}`)
 			return
 		}
 		var req struct{ Input string }
@@ -244,6 +244,9 @@ func TestDecisionsReceivesUserContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent = agent.WithUserContext(func(context.Context) aloop.ContextSample { return aloop.ContextSample{Data: "Indigo"} }).WithMemory(func() string { return "local" })
+	if err := inbox.QueueInitialLearning("local", []string{"Gmail"}); err != nil {
+		t.Fatal(err)
+	}
 	for _, id := range []string{"mail", "followup"} {
 		if err := inbox.Append(aloop.Entry{ID: id, Source: "email", Summary: "New message"}); err != nil {
 			t.Fatal(err)

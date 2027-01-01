@@ -100,6 +100,14 @@
         </header>
         {{if not .Memory.Enabled}}<p class="memory-paused">aloop won’t learn new facts or use saved facts while memory is off.</p>{{end}}
         {{if .Setup.Text}}<p class="memory-report">{{.Setup.Text}}{{range .Setup.Details}} · {{.}}{{end}}</p>{{end}}
+        {{with .Memory.LastReview}}
+          <details open class="memory-review">
+            <summary>Last nightly review <time datetime="{{.At.Format "2006-01-02T15:04:05Z07:00"}}">{{(.At.In $.Location).Format "02 Jan 2006, 15:04 MST"}}</time></summary>
+            {{if .Changes}}
+              <ul>{{range .Changes}}<li>{{.Action}} <strong>{{.Key}}</strong></li>{{end}}</ul>
+            {{else}}<p>No changes.</p>{{end}}
+          </details>
+        {{end}}
         {{range .Memory.Facts}}
           <article>
             {{if eq .Source "chat"}}<span class="tile lavender"><i aria-hidden="true" class="icon chat"></i></span>{{else}}<span class="tile mint"><i aria-hidden="true" class="icon diagram"></i></span>{{end}}

@@ -119,6 +119,9 @@ func TestPrivateMemoryPage(t *testing.T) {
 		{Text: "Leads <Indigo>", Source: "chat", UpdatedAt: updated, ConfirmedAt: updated.Add(24 * time.Hour), SourceMessageIDs: []string{"user:first", "user:two&three"}},
 		{Text: "Works with Maya", Source: "user_context", UpdatedAt: updated, ConfirmedAt: updated},
 		{Text: "Organizes reviews", Source: "chat", UpdatedAt: updated},
+	}, LastReview: &aloop.MemoryReview{
+		At:      updated.Add(48 * time.Hour),
+		Changes: []aloop.MemoryChange{{Key: "team", Action: "Updated"}, {Key: "club", Action: "Removed"}},
 	}}
 	w := request("GET", "/memory")
 	body := w.Body.String()
@@ -128,6 +131,11 @@ func TestPrivateMemoryPage(t *testing.T) {
 	for _, want := range []string{`href="/memory" aria-current="page"`, "Memory off", "Leads &lt;Indigo&gt;", "From chat", "Works with Maya", "Inferred from connected sources", "Updated 18 Dec 2026, 01:42 KST", "Last confirmed 19 Dec 2026, 01:42 KST", `href="/chat?source=user%3atwo%26three"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
+		}
+	}
+	for _, want := range []string{"Last nightly review", "20 Dec 2026, 01:42 KST", "Updated <strong>team</strong>", "Removed <strong>club</strong>"} {
+		if !strings.Contains(body, want) {
+			t.Error("missing nightly review details")
 		}
 	}
 	if strings.Count(body, "/chat?source=") != 1 || strings.Count(body, "Last confirmed 18 Dec 2026, 01:42 KST") != 2 {

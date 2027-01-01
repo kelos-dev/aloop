@@ -183,17 +183,17 @@ func complete(ctx context.Context, model Model, prompt string, input map[string]
 	return nil
 }
 
-// RunOnce polls sources, runs any queued initial review, answers the oldest
+// RunOnce polls sources, runs any due memory review, answers the oldest
 // queued chat turn, delivers due chat schedules and processes one snapshot.
 // It reports errors from all phases.
 func (a *Agent) RunOnce(ctx context.Context, sources ...SignalSource) error {
 	a.inbox.runMu.Lock()
 	defer a.inbox.runMu.Unlock()
 	sourceErr := collect(ctx, a.inbox, sources)
-	initialErr := a.runInitialLearning(ctx)
+	reviewErr := a.runMemoryReview(ctx, time.Now())
 	chatErr := a.runChat(ctx)
 	scheduleErr := a.runSchedules(ctx)
-	return errors.Join(sourceErr, initialErr, chatErr, scheduleErr, a.runSignals(ctx))
+	return errors.Join(sourceErr, reviewErr, chatErr, scheduleErr, a.runSignals(ctx))
 }
 
 func (a *Agent) runSignals(ctx context.Context) error {
@@ -218,14 +218,9 @@ func (a *Agent) runSignals(ctx context.Context) error {
 		return err
 	}
 	if len(plan.Run) == 0 {
-		err = a.inbox.settle(now, plan.Dismiss, plan.Defer)
-	} else {
-		err = a.work(ctx, prompt, now, batch, plan)
+		return a.inbox.settle(now, plan.Dismiss, plan.Defer)
 	}
-	if err == nil {
-		a.learn(ctx, ChatMessage{})
-	}
-	return err
+	return a.work(ctx, prompt, now, batch, plan)
 }
 
 type toolCall struct {
