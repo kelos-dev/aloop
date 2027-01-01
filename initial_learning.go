@@ -80,7 +80,7 @@ func (a *Agent) runInitialLearning(ctx context.Context) error {
 			return err
 		}
 		limited, cancel := context.WithTimeout(ctx, 30*time.Second)
-		review.Learned, success = a.extractFacts(limited, &b, "user_context", sample.Data)
+		review.Learned, _, success = a.extractFacts(limited, &b, "user_context", sample.Data, "")
 		cancel()
 		if ctx.Err() != nil || a.memoryScope() != scope {
 			return nil

@@ -223,7 +223,7 @@ func (a *Agent) runSignals(ctx context.Context) error {
 		err = a.work(ctx, prompt, now, batch, plan)
 	}
 	if err == nil {
-		a.learn(ctx, "")
+		a.learn(ctx, ChatMessage{})
 	}
 	return err
 }

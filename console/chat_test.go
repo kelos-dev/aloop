@@ -139,6 +139,28 @@ func TestSendFromUnreadBacklog(t *testing.T) {
 	}
 }
 
+func TestMemorySourceInEarlierChat(t *testing.T) {
+	inbox, err := aloop.OpenInbox(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbox.Close()
+	if err := inbox.SendChat("two&three", "I lead Indigo.", ""); err != nil {
+		t.Fatal(err)
+	}
+	for n := range 60 {
+		if err := inbox.PublishNotification(strconv.Itoa(n), "Notification"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler := testConsole(t, inbox, Config{Password: "password"})
+	session := sessionRequest(handler, "POST", "/login", url.Values{"password": {"password"}}, nil, "").Result().Cookies()[0]
+	page := sessionRequest(handler, "GET", "/chat?source=user%3atwo%26three", nil, session, "")
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), `data-message-id="user:two&amp;three"`) || !strings.Contains(page.Body.String(), `href="/chat?after=`) {
+		t.Fatal("expected the source message and a link to later messages")
+	}
+}
+
 type chatAnswer string
 
 func (answer chatAnswer) Complete(context.Context, string, any) (json.RawMessage, error) {

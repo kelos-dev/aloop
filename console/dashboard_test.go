@@ -116,18 +116,22 @@ func TestPrivateMemoryPage(t *testing.T) {
 	}
 	updated := time.Date(2026, 12, 17, 16, 42, 0, 0, time.UTC)
 	data = aloop.MemorySnapshot{Facts: []aloop.Memory{
-		{Text: "Leads <Indigo>", Source: "chat", UpdatedAt: updated},
-		{Text: "Works with Maya", Source: "user_context", UpdatedAt: updated},
+		{Text: "Leads <Indigo>", Source: "chat", UpdatedAt: updated, ConfirmedAt: updated.Add(24 * time.Hour), SourceMessageIDs: []string{"user:first", "user:two&three"}},
+		{Text: "Works with Maya", Source: "user_context", UpdatedAt: updated, ConfirmedAt: updated},
+		{Text: "Organizes reviews", Source: "chat", UpdatedAt: updated},
 	}}
 	w := request("GET", "/memory")
 	body := w.Body.String()
 	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || loads != 2 {
 		t.Fatalf("memory response %d, headers %v, loads %d", w.Code, w.Header(), loads)
 	}
-	for _, want := range []string{`href="/memory" aria-current="page"`, "Memory off", "Leads &lt;Indigo&gt;", "From chat", "Works with Maya", "Inferred from connected sources", "18 Dec 2026, 01:42 KST"} {
+	for _, want := range []string{`href="/memory" aria-current="page"`, "Memory off", "Leads &lt;Indigo&gt;", "From chat", "Works with Maya", "Inferred from connected sources", "Updated 18 Dec 2026, 01:42 KST", "Last confirmed 19 Dec 2026, 01:42 KST", `href="/chat?source=user%3atwo%26three"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}
+	}
+	if strings.Count(body, "/chat?source=") != 1 || strings.Count(body, "Last confirmed 18 Dec 2026, 01:42 KST") != 2 {
+		t.Fatal("missing source or confirmation fallback")
 	}
 	if strings.Contains(body, "<form") || strings.Contains(body, "<Indigo>") {
 		t.Fatal("unexpected controls or unescaped fact")

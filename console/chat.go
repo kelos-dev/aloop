@@ -82,7 +82,13 @@ func registerChat(mux *http.ServeMux, inbox *aloop.Inbox, auth dashboardAuth, cf
 
 func (v *view) loadChat(inbox *aloop.Inbox, query url.Values) error {
 	v.RequestID = rand.Text()
-	page, err := inbox.ConversationPage(query.Get("before"), query.Get("after"), 50)
+	var page aloop.ChatPage
+	var err error
+	if id := query.Get("source"); id != "" {
+		page, err = inbox.ConversationPageAt(id, 50)
+	} else {
+		page, err = inbox.ConversationPage(query.Get("before"), query.Get("after"), 50)
+	}
 	if err != nil {
 		return err
 	}

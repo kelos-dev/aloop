@@ -19,6 +19,9 @@ var chatLog = []byte("chat")
 var chatIDs = []byte("chat-ids")
 var chatRead = []byte("chat-read")
 var chatQueue = []byte("chat-queue")
+
+// Profile names can contain account addresses. Keep them out of the transcript.
+var chatProfiles = []byte("chat-profiles")
 var ErrChatMessage = errors.New("invalid chat message or reply target")
 
 type ChatMessage struct {
@@ -136,6 +139,18 @@ type ChatPage struct {
 // it fits. Before pages backward. After resumes toward the latest messages
 // without skipping any arrivals after the anchor.
 func (i *Inbox) ConversationPage(before, after string, limit int) (ChatPage, error) {
+	return i.conversationPage(before, after, "", limit)
+}
+
+// ConversationPageAt returns a window that includes the specified message.
+func (i *Inbox) ConversationPageAt(id string, limit int) (ChatPage, error) {
+	if id == "" {
+		return ChatPage{}, ErrChatMessage
+	}
+	return i.conversationPage("", "", id, limit)
+}
+
+func (i *Inbox) conversationPage(before, after, at string, limit int) (ChatPage, error) {
 	var page ChatPage
 	if limit < 1 || (before != "" && after != "") {
 		return page, ErrChatMessage
@@ -160,14 +175,16 @@ func (i *Inbox) ConversationPage(before, after string, limit int) (ChatPage, err
 
 		end := last
 		resume := firstUnread
-		if before != "" || after != "" {
-			key := tx.Bucket(chatIDs).Get([]byte(cmp.Or(before, after)))
+		if id := cmp.Or(before, after, at); id != "" {
+			key := tx.Bucket(chatIDs).Get([]byte(id))
 			if key == nil {
 				return ErrChatMessage
 			}
 			pos := binary.BigEndian.Uint64(key)
 			if before != "" {
 				end, resume = pos-1, 0
+			} else if at != "" {
+				resume = pos
 			} else {
 				resume = pos + 1
 			}
@@ -349,17 +366,19 @@ type chatReply struct {
 	Answer      string             `json:"answer"`
 	Preferences []preferenceChange `json:"preference_changes"`
 	Schedules   []scheduleChange   `json:"schedule_changes"`
-	memoryScope string
 }
 
-func (i *Inbox) answerChat(question ChatMessage, reply chatReply, sources []Entry, now time.Time) error {
+func (i *Inbox) answerChat(question ChatMessage, reply chatReply, sources []Entry, now time.Time, scope string) error {
 	more := false
 	err := i.db.Update(func(tx *bolt.Tx) error {
-		if reply.memoryScope != "" {
-			question.MemoryCommand = true
+		if question.MemoryCommand {
 			var err error
-			reply.Answer, err = memoryCommand(tx, reply.memoryScope, question.Text)
+			reply.Answer, err = memoryCommand(tx, scope, question)
 			if err != nil {
+				return err
+			}
+		} else if scope != "" {
+			if err := tx.Bucket(chatProfiles).Put([]byte(question.ID), []byte(scope)); err != nil {
 				return err
 			}
 		}
@@ -425,7 +444,8 @@ func (a *Agent) runChat(ctx context.Context) error {
 	}
 	if fields := strings.Fields(q.Text); a.memoryScope != nil && len(fields) > 0 && fields[0] == "/memory" {
 		if scope := a.memoryScope(); scope != "" {
-			return a.inbox.answerChat(q, chatReply{memoryScope: scope}, nil, time.Now())
+			q.MemoryCommand = true
+			return a.inbox.answerChat(q, chatReply{}, nil, time.Now(), scope)
 		}
 	}
 	active, err := a.inbox.ActivePreferences()
@@ -478,9 +498,11 @@ func (a *Agent) runChat(ctx context.Context) error {
 		return err
 	}
 	prompt := a.prompt + "\n" + chatProtocol
+	var scope string
 	if b := turnBackground(ctx); b.scope != "" {
 		prompt += "\nThe user manages descriptive facts with /memory, /memory forget KEY, /memory off, /memory on and /memory clear (erase and disable). Direct them to these commands. Never save facts as preferences or claim a memory operation succeeded."
 		if !b.profile.Disabled {
+			scope = b.scope
 			prompt += " Memory is on. The host may learn durable facts after this answer."
 		} else {
 			prompt += " Memory is off."
@@ -498,7 +520,7 @@ func (a *Agent) runChat(ctx context.Context) error {
 	}
 	reply, used, err := a.completeChat(ctx, prompt, input, sources)
 	if errors.Is(err, errChatLookupLimit) {
-		return a.inbox.answerChat(q, chatReply{Answer: "I couldn’t finish this lookup. Try asking about a specific source in the notification."}, q.Sources, time.Now())
+		return a.inbox.answerChat(q, chatReply{Answer: "I couldn’t finish this lookup. Try asking about a specific source in the notification."}, q.Sources, time.Now(), scope)
 	}
 	if err != nil {
 		return err
@@ -508,15 +530,15 @@ func (a *Agent) runChat(ctx context.Context) error {
 	}
 	now := time.Now().In(a.location)
 	if len(reply.Schedules) > 0 && a.scheduledLookups == nil {
-		return a.inbox.answerChat(q, chatReply{Answer: "Scheduled notifications are unavailable on this agent."}, nil, now)
+		return a.inbox.answerChat(q, chatReply{Answer: "Scheduled notifications are unavailable on this agent."}, nil, now, scope)
 	}
-	if err := a.inbox.answerChat(q, reply, used, now); err != nil {
+	if err := a.inbox.answerChat(q, reply, used, now, scope); err != nil {
 		if errors.Is(err, errInvalidSchedule) {
-			return a.inbox.answerChat(q, chatReply{Answer: "I couldn’t save those changes. Please check the schedule and specify a future date and time."}, nil, now)
+			return a.inbox.answerChat(q, chatReply{Answer: "I couldn’t save those changes. Please check the schedule and specify a future date and time."}, nil, now, scope)
 		}
 		return err
 	}
-	a.learn(ctx, q.Text)
+	a.learn(ctx, q)
 	return nil
 }
 

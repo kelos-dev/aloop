@@ -65,5 +65,5 @@ func Memories(ctx context.Context) []Memory {
 	if p.Disabled {
 		return nil
 	}
-	return p.Facts
+	return p.modelFacts()
 }

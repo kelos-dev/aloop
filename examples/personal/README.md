@@ -417,23 +417,25 @@ Chat shows the result for ten minutes. If a review fails or a source is unavaila
 
 aloop resumes interrupted reviews on startup. Reconnecting or starting the agent (including with `-once`) retries a partial or failed review. Profiles with a completed review or memory turned off skip initial learning.
 
-Open **Memory** in the dashboard sidebar to review the current profile. The read-only page shows saved facts with the most recently updated first. Each fact shows whether it came from chat or was inferred from connected sources, along with its update time in your configured time zone. You can still review retained facts when memory is off.
+Open **Memory** in the dashboard sidebar to review the current profile. The read-only page shows saved facts with the most recently updated first. Each fact shows its source, last update and last confirmation in your configured time zone. Repeating a fact can confirm it without changing its update date. If a confirmation date is missing, aloop uses the update date. Choose **From chat** to open the latest supporting message. Facts without a recorded message have no link. You can still review retained facts when memory is off.
 
 To manage memory, type these commands in private chat. aloop handles them locally without asking a model.
 
 | Command | Effect on the current profile |
 | --- | --- |
 | `/memory` | List facts with their keys, sources and update dates. |
-| `/memory forget project-indigo` | Remove the fact with this key. New evidence can lead to learning it again. |
+| `/memory forget project-indigo` | Remove this fact and block Google from restoring this key. Telling aloop about it again can restore it. |
 | `/memory off` | Stop using and learning facts while keeping them on disk. |
 | `/memory on` | Resume using and learning facts. |
-| `/memory clear` | Erase all facts in this profile and turn memory off. |
+| `/memory clear` | Erase facts and forget records, exclude chats through this command from learning and turn memory off. |
+
+When memory is on, aloop privately records the profile that answered each ordinary message and keeps the supporting message IDs as a chat fact changes. Forgetting keeps only the key and message IDs in memory. A fresh disclosure can lift the block without reusing those messages. This is a key-based block. A similar fact with another key can still appear.
 
 Profiles and their on/off settings are separate for each Google account and combination of permissions. Reconnecting with the same permissions restores that profile. With no connected account, aloop uses a local profile. Switching profiles or clearing memory leaves the inbox, chat history (including memory reports), notifications and preferences intact. aloop excludes command reports from future model inputs. Turning memory off leaves live user context enabled.
 
 The worker makes one extra call after answering a chat message to learn from the current message. It makes a separate call for a changed, nonempty Google snapshot after a chat answer or inbox decision. These calls receive existing facts and the relevant evidence. They have no tools. Learning runs after the answer or decision is saved and has a shared 30-second time limit per turn. Failure can leave memory unchanged.
 
-Each profile stores up to 24 short facts in the inbox database and a fingerprint of the last processed snapshot. The configured chat, worker and triage models receive active facts as background. A connected source cannot overwrite a chat fact with the same key. When space runs out, aloop removes the oldest inferred fact first.
+Each profile stores up to 24 short facts in the inbox database and a fingerprint of the last processed snapshot. The configured chat, worker and triage models receive active facts and both dates as background. Google cannot change or confirm a chat fact with the same key. When space runs out, aloop removes the inferred fact confirmed longest ago. If all facts came from chat, only a chat fact can replace the one with the oldest update.
 
 ## Configure triage and the worker
 
