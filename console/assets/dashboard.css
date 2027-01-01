@@ -160,6 +160,12 @@ h1 { font-size: clamp(32px, 3vw, 46px); letter-spacing: -.055em; line-height: 1.
 .icon.chat::before { content: "···"; font: bold 16px/1 sans-serif; display: inline-block; border: 1.5px solid; border-radius: 6px; padding: 0 2px; }
 .memory { padding-bottom: 0; }
 .memory-report { color: var(--muted); font-size: 13px; padding-bottom: 12px; }
+.memory-review { padding: 12px 15px; margin-bottom: 16px; border-radius: 10px; background: var(--paper); font-size: 13px; }
+.memory-review summary { cursor: pointer; font-weight: 600; }
+.memory-review time { margin-left: 6px; color: var(--muted); font-weight: 400; white-space: nowrap; }
+.memory-review ul { display: flex; flex-wrap: wrap; gap: 5px 18px; margin: 7px 0 0; padding: 0; list-style: none; }
+.memory-review li { color: var(--muted); overflow-wrap: anywhere; }
+.memory-review strong { color: var(--ink); font-weight: 600; }
 .memory header h2 { display: flex; align-items: center; gap: 9px; }
 .memory-status, .memory-meta, .memory-paused { color: var(--muted); font-size: 13px; }
 .memory-paused { margin-bottom: 15px; }

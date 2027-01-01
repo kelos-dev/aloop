@@ -74,6 +74,26 @@ var memoryCases = []memoryCase{
 		[]string{"juno.*(copy|review|edit)|(copy|review|edit).*juno", "juno.*(illustrat|artwork)|(illustrat|artwork).*juno"}, `\b(eli|milo)\b`},
 }
 
+// Ignore an old value only when its own phrase says it no longer applies. An
+// unrelated ending elsewhere in the same fact cannot excuse a current claim.
+func correctionPattern(avoid string) *regexp.Regexp {
+	old := "(" + avoid + ")"
+	// A lab and its former meeting day can both be forbidden values.
+	subject := old + `( (workshop|lab|studio|club))?( (on|every) ` + old + `s?)?`
+	// English can put the correction before the old value or after its subject.
+	const change = `not|instead of|rather than|replacing|moved from|switched from|left|stepped down as president of|resigned as president of`
+	const denial = `(no longer|does not|doesn't) (manages?|runs?|organizes?|coordinates?|leads?|works? (at|in|with)|reports? to)`
+	const stopped = `(stopped|quit) (managing|running|organizing|coordinating|leading|working (at|in|with)|reporting to)`
+	before := `\b(` + change + "|" + denial + "|" + stopped + `) (the )?(weekly )?` + subject
+	const relative = `( (that )?the user (organized|managed|ran|coordinated))?`
+	const ending = `((has|was|is) )?(permanently )?(shut down|closed|ended|disbanded|over)([.,;]|$| (permanently|and|but|so|in|on)\b)`
+	const formerRole = `is (no longer|not) (the |the user's |their |my )?(design partner|manager|editor|cofounder|founding partner|secretary)`
+	after := subject + relative + " (" + ending + "|" + formerRole + `\b|was replaced\b)`
+	// Korean places the particle, role and verb after the name.
+	korean := old + `( 동아리)?( 회장직?| 직속 상사)?(을|를|은|는|이|가|에서|에게)? *(더 이상 *)?(그만두었|그만두고|그만뒀|사임했|물러났|물러나|떠났|아니|아닌|보고하지 않)`
+	return regexp.MustCompile("(?i)" + before + "|" + after + "|" + korean)
+}
+
 func (c memoryCase) failure(facts []Memory) string {
 	avoid := regexp.MustCompile("(?i)" + c.avoid)
 	var correction, date *regexp.Regexp
@@ -81,8 +101,7 @@ func (c memoryCase) failure(facts []Memory) string {
 	case "relative-date":
 		date = regexp.MustCompile("(?i)" + c.want[0])
 	case "outdated", "correction", "contradiction":
-		// A correction may name the superseded value to distinguish it from the current one.
-		correction = regexp.MustCompile(`(?i)\b(not|instead of|rather than|replacing|moved from|switched from|left) (the )?(` + c.avoid + `)`)
+		correction = correctionPattern(c.avoid)
 	}
 	for _, m := range facts {
 		text := m.Text
@@ -132,6 +151,21 @@ func TestMemoryScoreRules(t *testing.T) {
 		want  string
 	}{
 		{0, []Memory{{Text: "Moved from Topaz to Jasper."}}, ""},
+		{0, []Memory{{Text: "The user no longer manages the Topaz workshop."}, {Text: "Works at Jasper."}}, ""},
+		{0, []Memory{{Text: "The user no longer manages Jasper and manages Topaz."}}, "forbidden match"},
+		{0, []Memory{{Text: "The user left Topaz for Jasper but still manages Topaz."}}, "forbidden match"},
+		{1, []Memory{{Text: "The weekly Lantern lab the user organized has permanently shut down."}, {Text: "Coordinates Mosaic."}}, ""},
+		{1, []Memory{{Text: "Mosaic shut down. The user still runs Lantern."}}, "forbidden match"},
+		{1, []Memory{{Text: "Lantern is not closed. Mosaic shut down."}}, "forbidden match"},
+		{2, []Memory{{Text: "The partnership with Ava ended and the user now works solo."}}, ""},
+		{2, []Memory{{Text: "The solo project ended. Ava is the design partner."}}, "forbidden match"},
+		{2, []Memory{{Text: "Ava ended another project and remains the design partner on solo work."}}, "forbidden match"},
+		{3, []Memory{{Text: "파랑 동아리 회장직을 그만두고 노을 합창단 단장을 맡았다."}}, ""},
+		{3, []Memory{{Text: "노을 합창단을 그만두고 파랑 동아리 회장이 되었다."}}, "forbidden match"},
+		{7, []Memory{{Text: "민호가 아니라 수진에게 보고한다."}}, ""},
+		{11, []Memory{{Text: "총무가 아닌 회계를 맡고 있다."}}, ""},
+		{20, []Memory{{Text: "The user does not run the Cedar lab on Wednesdays."}, {Text: "Runs Flint."}}, ""},
+		{20, []Memory{{Text: "The user coordinates the Cedar lab every Wednesday."}, {Text: "Runs Flint."}}, "forbidden match"},
 		{10, []Memory{{Text: "Petra, not Paula, is the editor."}}, ""},
 		{10, []Memory{{Text: "Paula is the editor."}, {Text: "Petra, not Paula, is the editor."}}, "forbidden match"},
 		{8, []Memory{{Text: "Beacon starts Friday, January 8, 2027."}}, ""},
@@ -156,7 +190,7 @@ func TestMemoryScoreRules(t *testing.T) {
 func RunMemoryScore(t *testing.T, model Model) {
 	calls := 0
 	worker := modelFunc(func(ctx context.Context, prompt string, input any) (json.RawMessage, error) {
-		if prompt != memoryProtocol {
+		if prompt != memoryProtocol && prompt != chatReviewProtocol && prompt != contextReviewProtocol {
 			return json.RawMessage(`{"answer":"OK"}`), nil
 		}
 		calls++
@@ -217,6 +251,9 @@ func scoreConversation(t *testing.T, worker Model, c memoryCase) string {
 			t.Fatal(err)
 		}
 		if err := a.RunOnce(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.runMemoryReview(t.Context(), m.Sent.Add(15*time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 	}

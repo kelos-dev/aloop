@@ -9,7 +9,7 @@ type ContextSample struct {
 }
 
 // WithUserContext returns a copy of the agent that loads private background
-// information for initial learning, chat turns and nonempty signal snapshots.
+// information for memory reviews, chat turns and nonempty signal snapshots.
 // Set Data to a JSON-serializable value or leave it nil to omit it.
 func (a Agent) WithUserContext(load func(context.Context) ContextSample) *Agent {
 	a.userContext = load

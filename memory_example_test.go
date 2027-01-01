@@ -25,7 +25,7 @@ func ExampleAgent_WithMemory() {
 
 	// A scripted model keeps the example runnable without credentials.
 	worker := workerFunc(func(context.Context, string, any) (json.RawMessage, error) {
-		return json.RawMessage(`{"facts":[{"key":"team","text":"The user works on Payments."}]}`), nil
+		return json.RawMessage(`{"set":[{"key":"team","text":"The user works on Payments."}]}`), nil
 	})
 	triage := func(ctx context.Context, _ string, _ time.Time, entries []aloop.Entry) (aloop.Plan, error) {
 		for _, fact := range aloop.Memories(ctx) {

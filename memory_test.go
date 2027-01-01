@@ -29,14 +29,18 @@ func TestMemoryLearnsAcrossRestarts(t *testing.T) {
 	db := open()
 	scope := "personal"
 	recent := "Indigo review and plan"
-	run := func(model Model) {
+	agent := func(model Model) *Agent {
 		t.Helper()
 		a, err := New(db, "Manage mail", time.UTC, PromptTriage(model), model)
 		if err != nil {
 			t.Fatal(err)
 		}
 		a = a.WithMemory(func() string { return scope }).WithUserContext(func(context.Context) ContextSample { return ContextSample{Data: recent} })
-		if err := a.RunOnce(t.Context()); err != nil {
+		return a
+	}
+	run := func(model Model) {
+		t.Helper()
+		if err := agent(model).RunOnce(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -46,8 +50,11 @@ func TestMemoryLearnsAcrossRestarts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := db.QueueInitialLearning(scope, []string{"Gmail"}); err != nil {
+		t.Fatal(err)
+	}
 	signal("one")
-	run(replies(t, `{"dismiss":["one"]}`, `{"facts":[{"key":"indigo","text":"The user works on Indigo."}]}`))
+	run(replies(t, `{"set":[{"key":"indigo","text":"The user works on Indigo."}]}`, `{"dismiss":["one"]}`))
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +73,11 @@ func TestMemoryLearnsAcrossRestarts(t *testing.T) {
 		}
 		if calls == 2 {
 			if data["chat"] != "I lead Indigo." || data["user_context"] != nil || data["tools"] != nil || data["conversation"] != nil {
-				t.Fatalf("unexpected learning input: %v", data)
+				t.Fatal("unexpected learning input")
+			}
+			existing := data["existing"].([]Memory)
+			if len(existing) != 1 || existing[0].Key != "indigo" || existing[0].Source != "user_context" || data["sent"].(time.Time).IsZero() {
+				t.Fatal("missing message time or saved inference for a correction")
 			}
 			return json.RawMessage(`{"facts":[{"key":"indigo","text":"The user leads Indigo."}]}`), nil
 		}
@@ -98,7 +109,14 @@ func TestMemoryLearnsAcrossRestarts(t *testing.T) {
 	}
 	recent = "Indigo and Violet"
 	signal("three")
-	run(replies(t, `{"dismiss":["three"]}`, `{"facts":[{"key":"indigo","text":"The user left Indigo."},{"key":"violet","text":"The user reviews Violet."}]}`))
+	if err := agent(replies(t, `{"dismiss":["three"]}`)).runSignals(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	night := time.Now().UTC().AddDate(0, 0, 2).Truncate(24 * time.Hour).Add(3 * time.Hour)
+	reviewer := agent(replies(t, `{"set":[]}`, `{"set":[{"key":"violet","text":"The user reviews Violet."}]}`))
+	if err := reviewer.runMemoryReview(t.Context(), night); err != nil {
+		t.Fatal(err)
+	}
 	p, err := db.memory(scope)
 	if err != nil || len(p.Facts) != 2 || p.Facts[0].Text != "The user leads Indigo." || p.Facts[1].Key != "violet" {
 		t.Fatalf("profile: %+v %v", p, err)
@@ -108,13 +126,16 @@ func TestMemoryLearnsAcrossRestarts(t *testing.T) {
 	}
 	scope = "other"
 	signal("four")
+	if err := db.QueueInitialLearning(scope, []string{"Gmail"}); err != nil {
+		t.Fatal(err)
+	}
 	run(modelFunc(func(ctx context.Context, prompt string, input any) (json.RawMessage, error) {
 		if len(Memories(ctx)) != 0 || input.(map[string]any)["memory"] != nil {
 			t.Fatal("memory crossed accounts")
 		}
-		if prompt == memoryProtocol {
-			scope = "personal"
-			return json.RawMessage(`{"facts":[{"key":"other","text":"Private fact"}]}`), nil
+		if prompt == contextReviewProtocol {
+			scope = "switched"
+			return json.RawMessage(`{"set":[{"key":"other","text":"Private fact"}]}`), nil
 		}
 		return json.RawMessage(`{"dismiss":["four"]}`), nil
 	}))
@@ -244,10 +265,21 @@ func TestChatMemorySourcesAndControls(t *testing.T) {
 	const team = `{"facts":[{"key":"team","text":"Leads Indigo."}]}`
 	const revision = `{"facts":[{"key":"team","text":"Leads Violet."}]}`
 	var extraction string
+	var reviewed bool
 	worker := modelFunc(func(_ context.Context, prompt string, input any) (json.RawMessage, error) {
 		data, err := json.Marshal(input)
 		if err != nil || bytes.Contains(data, []byte(scope)) || strings.Contains(prompt, scope) || bytes.Contains(data, []byte("source_message_ids")) {
 			t.Fatal("unexpected private metadata in model input")
+		}
+		if prompt == contextReviewProtocol {
+			reviewed = true
+			if !slices.Equal(input.(map[string]any)["forgotten_keys"].([]string), []string{"team"}) || bytes.Contains(data, []byte("Violet")) {
+				t.Fatal("initial review should see only the forgotten key")
+			}
+			return json.RawMessage(`{"set":[{"key":"team","text":"Leads Indigo."}]}`), nil
+		}
+		if bytes.Contains(data, []byte("forgotten_keys")) {
+			t.Fatal("forgotten keys leaked outside connected context review")
 		}
 		if prompt == memoryProtocol {
 			if extraction == "" {
@@ -296,11 +328,13 @@ func TestChatMemorySourcesAndControls(t *testing.T) {
 	if err := db.QueueInitialLearning(scope, []string{"Gmail"}); err != nil {
 		t.Fatal(err)
 	}
-	extraction = team
 	if err := a.WithUserContext(func(context.Context) ContextSample {
 		return ContextSample{Data: "Indigo roster and plan"}
-	}).RunOnce(t.Context()); err != nil {
+	}).runMemoryReview(t.Context(), time.Date(2027, 1, 2, 1, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
+	}
+	if !reviewed {
+		t.Fatal("queued initial review did not run")
 	}
 	turn("off", "/memory off", "")
 	p = turn("paused", "I work on Clover.", "")

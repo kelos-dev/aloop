@@ -115,7 +115,7 @@ In Chat, ask “Show my ten latest inbox messages” or “Find the travel confi
 
 ### User context
 
-With Google connected, aloop samples recent activity for initial learning, each chat turn and each inbox snapshot that needs triage. For example, if a project name appears in a message, a document title and a meeting, aloop can use those connections to understand a question like “What should I prepare for Friday?” Idle polls skip these extra reads.
+With Google connected, aloop samples recent activity for memory reviews, each chat turn and each inbox snapshot that needs triage. For example, if a project name appears in a message, a document title and a meeting, aloop can use those connections to understand a question like “What should I prepare for Friday?” Idle polls skip these extra reads unless a memory review is due.
 
 Your configured models receive the account email and up to five items per granted service.
 
@@ -411,13 +411,13 @@ Other scheduled summaries can look up current Gmail, Google Docs and Calendar in
 
 The personal agent enables memory by default. Tell aloop “I lead the Indigo project” and it can use that fact in later chats and inbox decisions, even after a restart. It can also infer ongoing projects, collaborators and recurring commitments from recent Google activity. Treat inferences as tentative. You can correct a fact by telling aloop about it in chat. To set a rule about what aloop should do, save a preference.
 
-When you connect Google, aloop starts an initial review of [recent activity](#user-context) from the services you granted. The same message in **Chat** shows which sources aloop is reviewing and when it starts organizing facts. aloop reads the sources, then uses a separate worker call to organize any new evidence. If no activity is available, the review finishes without a model call. The worker processes queued messages and signals after the review.
+When you connect Google, aloop starts an initial review of [recent activity](#user-context) from the services you granted. The same message in **Chat** shows which sources aloop is reviewing and when it starts organizing facts. aloop reads the sources, then uses a separate worker call to organize any new evidence. If no activity is available, the review finishes without a model call. Waiting chat goes first. This initial review uses the same Google checks as the nightly review.
 
 Chat shows the result for ten minutes. If a review fails or a source is unavailable, choose **Try again** in that message to retry with your existing permissions. **View memory** shows saved facts inline. The connection form, progress and inline facts stay out of chat history. **Memory** retains the review result, including how many facts were saved and which sources were unavailable.
 
-aloop resumes interrupted reviews on startup. Reconnecting or starting the agent (including with `-once`) retries a partial or failed review. Profiles with a completed review or memory turned off skip initial learning.
+aloop resumes interrupted reviews on startup. Reconnecting or starting the agent retries a partial or failed review. If chat is waiting, `-once` answers one message and leaves the review queued for the next run. Profiles with a completed review or memory turned off skip initial learning.
 
-Open **Memory** in the dashboard sidebar to review the current profile. The read-only page shows saved facts with the most recently updated first. Each fact shows its source, last update and last confirmation in your configured time zone. Repeating a fact can confirm it without changing its update date. If a confirmation date is missing, aloop uses the update date. Choose **From chat** to open the latest supporting message. Facts without a recorded message have no link. You can still review retained facts when memory is off.
+Open **Memory** in the dashboard sidebar to review the current profile. The read-only page shows saved facts with the most recently updated first. Each fact shows its source, last update and last confirmation in your configured time zone. Repeating a fact can confirm it without changing its update date. If a confirmation date is missing, aloop uses the update date. Choose **From chat** to open the latest supporting message. Facts without a recorded message have no link. You can still review retained facts when memory is off. **Last nightly review** lists keys added, updated, confirmed or removed in the most recent successful review with fresh evidence.
 
 To manage memory, type these commands in private chat. aloop handles them locally without asking a model.
 
@@ -429,13 +429,22 @@ To manage memory, type these commands in private chat. aloop handles them locall
 | `/memory on` | Resume using and learning facts. |
 | `/memory clear` | Erase facts and forget records, exclude chats through this command from learning and turn memory off. |
 
-When memory is on, aloop privately records the profile that answered each ordinary message and keeps the supporting message IDs as a chat fact changes. Forgetting keeps only the key and message IDs in memory. A fresh disclosure can lift the block without reusing those messages. This is a key-based block. A similar fact with another key can still appear.
+When memory is on, aloop privately records the profile that answered each ordinary message and keeps the supporting message IDs as a chat fact changes. Forgetting keeps only the key and message IDs and removes the key from the review summary. Nightly review skips all messages through that command, including unrelated messages that might contain missed facts. Other saved facts keep their links. A fresh disclosure can lift the block without reusing those messages. Only the Google review sees the forgotten keys, as topics to skip. aloop blocks exact keys, but a similar inference under another name can still slip through. Clearing memory empties the summary.
 
 Profiles and their on/off settings are separate for each Google account and combination of permissions. Reconnecting with the same permissions restores that profile. With no connected account, aloop uses a local profile. Switching profiles or clearing memory leaves the inbox, chat history (including memory reports), notifications and preferences intact. aloop excludes command reports from future model inputs. Turning memory off leaves live user context enabled.
 
-The worker makes one extra call after answering a chat message to learn from the current message. It makes a separate call for a changed, nonempty Google snapshot after a chat answer or inbox decision. These calls receive existing facts and the relevant evidence. They have no tools. Learning runs after the answer or decision is saved and has a shared 30-second time limit per turn. Failure can leave memory unchanged.
+After each answer, the worker has 30 seconds to learn from your message and its local send time. It sees saved facts and their sources so it can match corrections to earlier inferences. It is asked to resolve relative dates such as “Friday” and skip unclear corrections. Chat and inbox decisions still get recent context. Google learning happens only during reviews.
 
-Each profile stores up to 24 short facts in the inbox database and a fingerprint of the last processed snapshot. The configured chat, worker and triage models receive active facts and both dates as background. Google cannot change or confirm a chat fact with the same key. When space runs out, aloop removes the inferred fact confirmed longest ago. If all facts came from chat, only a chat fact can replace the one with the oldest update.
+### Nightly review
+
+Once a day, the first run at or after 03:00 in the agent’s time zone with no chat waiting reviews the active profile. After downtime, aloop catches up on the next eligible run. The review can delay a new message by up to two minutes. Each step gets up to one minute and one worker call without tools.
+
+1. The worker checks chat facts against your dated messages for this profile. It reads up to 32 new messages per night and includes supporting messages for saved facts, up to 64 in all. It continues the next night if needed. It skips messages sent with memory off, messages through the last successful forget or clear and sources of forgotten facts. It never reads aloop’s replies, notifications, Google content or inferences in this step. Each change must cite a supplied message. Adding or confirming a chat fact requires at least one new message. Earlier messages can support correcting or removing a fact or combining duplicates. A correction based only on earlier messages keeps the original confirmation date. A merge keeps the source links and leaves the originals intact if it fails. The worker can still misinterpret what you said.
+2. The worker checks all facts against a fresh sample of Google activity. It can only change inferences. When chat review removes a fact, aloop blocks that exact key on later nights until you tell it about the fact again. Only an explicit forget command asks Google review to skip the whole topic. The sample is small, so missing evidence alone does not invalidate a fact.
+
+The first step skips nights with no new eligible messages. The second uses available services if one is down and skips empty or unchanged samples. If a step fails, aloop keeps the saved facts and retries the next night.
+
+Each profile stores up to 24 short facts and a fingerprint of the last processed sample. Chat, worker and triage models receive active facts and both dates as background. A review leaves unmentioned facts alone and skips additions when full. To make room after a chat answer, aloop removes the inference confirmed longest ago or, if every fact came from chat, the one with the oldest update.
 
 ## Configure triage and the worker
 

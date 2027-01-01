@@ -403,6 +403,14 @@ func (i *Inbox) answerChat(question ChatMessage, reply chatReply, sources []Entr
 		}
 		next, _ := q.Cursor().First()
 		more = next != nil
+		if !more && scope != "" {
+			// A waiting chat can consume the wakeup for an initial review.
+			p, err := readMemory(tx, scope)
+			if err != nil {
+				return err
+			}
+			more = !p.Disabled && p.Initial != nil && p.Initial.FinishedAt.IsZero()
+		}
 		return putChat(tx, ChatMessage{ID: "answer:" + question.ID, Role: "assistant", Text: reply.Answer, Sent: now.UTC(), ReplyTo: question.ID, Sources: sources, MemoryCommand: question.MemoryCommand})
 	})
 	if err == nil && more {
