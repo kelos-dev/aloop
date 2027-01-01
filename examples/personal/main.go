@@ -255,6 +255,10 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 	if mailbox == nil {
 		agent = agent.WithPausedSources("agora")
 	}
+	agent, err = agent.WithChatSearch()
+	if err != nil {
+		return err
+	}
 	agent, err = agent.WithChatSchedules()
 	if err != nil {
 		return err

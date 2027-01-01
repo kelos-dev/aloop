@@ -17,6 +17,14 @@ This enables learning from chat. Reopen the same inbox file with the same profil
 
 A profile isolates memory only. Chat history, preferences, notifications and signals belong to the whole inbox. Give different users separate inboxes. Keep the database private and supply only information that your configured models may process.
 
+## Search past conversations
+
+Call `agent, err = agent.WithChatSearch()` and check the error to enable `search_chat` in chat and scheduled chat turns. It works independently of memory. The signal worker cannot call it.
+
+Search scans the inbox transcript for messages containing every whitespace-separated term, ignoring case and matching parts of words. It returns up to ten excerpts, newest first, with the date and time in the agent’s time zone and the author of each message. It skips pending questions, memory commands and their reports. Search results cannot authorize changes or supply saved facts or preferences.
+
+Forgetting a fact or clearing memory does not delete chat messages. Search can still find them, even with memory off or a different profile active.
+
 ## Supply evidence and start an initial review
 
 Use `WithUserContext` to provide a small, JSON-serializable sample of current evidence. You can use this independently of memory. The provider receives a context for cancellation. Leave `Data` nil when nothing is available. If a source fails, return the usable evidence and name the unavailable sources in `Unavailable`.
