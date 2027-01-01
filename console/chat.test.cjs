@@ -58,6 +58,19 @@ test('after sending, keep the sent message in view unless a message or unread di
   }
 });
 
+test('memory links highlight the source message and scroll to it even when a reply follows', () => {
+  const classes = new Set();
+  const source = {
+    dataset: {messageId: 'user:one'},
+    classList: classes,
+    getBoundingClientRect: () => ({top: 800}),
+    nextElementSibling: {matches: () => true, getBoundingClientRect: () => ({top: 960})}
+  };
+  const {transcript} = loadChat({desktop: true, search: '?source=user%3Aone', articles: [source]});
+  assert.equal(transcript.scrollTop, 700);
+  assert.ok(classes.has('source'));
+});
+
 test('touch keyboards keep Return for new lines', () => {
   const {composer, hint, press} = loadChat({desktop: false});
   composer.value = 'First line';

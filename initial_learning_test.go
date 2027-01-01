@@ -169,3 +169,39 @@ func TestInitialLearningResumesOnlyForOriginalScope(t *testing.T) {
 		t.Fatalf("resumed review: %+v %v", s, err)
 	}
 }
+
+func TestInitialLearningCountsOnlyAdditionsAndRevisions(t *testing.T) {
+	db, err := OpenInbox(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	when := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := db.saveMemory("local", memoryProfile{
+		Initial: &InitialLearning{Stage: "partial", FinishedAt: when},
+		Facts: []Memory{
+			{Key: "club", Text: "Runs the club.", Source: "user_context", UpdatedAt: when},
+			{Key: "project", Text: "Works on Elm.", Source: "user_context", UpdatedAt: when},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueueInitialLearning("local", []string{"Gmail", "Docs"}); err != nil {
+		t.Fatal(err)
+	}
+	worker := replies(t, `{"facts":[{"key":"club","text":"Runs the club."},{"key":"project","text":"Leads Elm."},{"key":"team","text":"Works on Oak."}]}`)
+	a, err := New(db, "Assist", time.UTC, PromptTriage(worker), worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a = a.WithMemory(func() string { return "local" }).WithUserContext(func(context.Context) ContextSample {
+		return ContextSample{Data: "Club roster and project reports"}
+	})
+	if err := a.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	p, err := db.memory("local")
+	if err != nil || p.Initial == nil || p.Initial.Learned != 2 || len(p.Facts) != 3 || !p.Facts[0].UpdatedAt.Equal(when) || !p.Facts[0].ConfirmedAt.After(when) {
+		t.Fatal("review should refresh confirmations but count only additions and revisions")
+	}
+}

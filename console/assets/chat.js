@@ -14,9 +14,14 @@ function scrollToMessage(node) {
   transcript.scrollTop += node.getBoundingClientRect().top - transcript.getBoundingClientRect().top;
 }
 
-if (query.has('after')) {
-  const anchor = Array.from(transcript.querySelectorAll('article')).find(node => node.dataset.messageId === query.get('after'));
-  if (anchor) {
+const source = query.get('source');
+if (source || query.has('after')) {
+  const id = source || query.get('after');
+  const anchor = Array.from(transcript.querySelectorAll('article')).find(node => node.dataset.messageId === id);
+  if (anchor && source) {
+    anchor.classList.add('source');
+    scrollToMessage(anchor);
+  } else if (anchor) {
     const next = anchor.nextElementSibling;
     scrollToMessage(next?.matches('article, .unread-divider') ? next : anchor);
   }

@@ -54,20 +54,32 @@ Built-in triage and worker models receive the same background for a signal snaps
 
 Learning uses the worker model without tools. After saving a chat answer, aloop makes a separate extraction call with the current question and existing facts. A changed, nonempty context sample can trigger another call after chat or inbox processing. The two calls share a 30-second timeout. Initial extraction has its own 30-second timeout. A failed extraction leaves completed work intact.
 
-Each profile retains up to 24 facts, each at most 200 characters long. The model can propose up to five new or revised facts per call. A chat fact takes precedence over an inference with the same key. When the profile is full, the oldest inferred fact is evicted first. The profile stores a fingerprint of the last processed sample so identical evidence need not be processed again.
+Each profile retains up to 24 facts of at most 200 characters each. The worker can propose up to five additions, revisions or confirmations per call. Returning the same key and text from the same source refreshes `ConfirmedAt` without changing `UpdatedAt`. The models receive both dates. Facts without a confirmation date use their update time. The profile stores a fingerprint of the last processed sample so identical evidence can be skipped.
+
+A connected source cannot change or confirm a chat fact with the same key. When space runs out, aloop removes the inferred fact confirmed longest ago. If all 24 facts came from chat, only another chat fact can displace one, starting with the oldest update.
+
+When memory is enabled, aloop records which profile answered each ordinary user message. It stores this association separately from the transcript. The host attaches the user's message ID to each fact learned from that message and keeps the earlier IDs on revision or confirmation. It does not try to reconstruct missing sources. Profile names and the lists of supporting IDs stay out of model inputs.
 
 ## Inspect and control memory
 
-Call `agent.MemorySnapshot()` to read saved facts, including their keys, sources and update times, newest first. The snapshot includes the enabled setting and any initial review report. It does not fetch live data or call a model. Set `Memory: agent.MemorySnapshot` in `console.Config` to enable the private Memory page and show initial learning in Chat. Supply `RetryInitialLearning` to let users retry a partial or failed review in Chat with the current profile and permissions.
+Call `agent.MemorySnapshot()` to read facts in descending update order, including their keys, sources, `SourceMessageIDs` and both timestamps. The Memory page links **From chat** to the latest supporting message when available. The snapshot includes the enabled setting and any initial review report. It does not fetch live data or call a model. Set `Memory: agent.MemorySnapshot` in `console.Config` to enable the private Memory page and show initial learning in Chat. Supply `RetryInitialLearning` to let users retry a partial or failed review in Chat with the current profile and permissions.
 
 The framework handles these commands locally through the regular chat queue, including when you call `inbox.SendChat` from your own application.
 
 | Command | Effect on this profile |
 | --- | --- |
 | `/memory` | List saved facts and their keys. |
-| `/memory forget team` | Remove the fact keyed `team`. New evidence can teach it again. |
+| `/memory forget team` | Remove `team` and block connected sources from restoring that key. A later user disclosure can restore it. |
 | `/memory off` | Pause learning and recall. Retain facts on disk. |
 | `/memory on` | Resume learning and recall. |
-| `/memory clear` | Erase the profile's facts and turn off memory. |
+| `/memory clear` | Erase the profile's facts and forget records, mark the command's position in chat and turn off memory. |
+
+Forgetting retains only the key and supporting message IDs in the profile. Restoring the key from chat starts a fresh list of sources. The block matches keys, so a similar inference under another key can still appear. The profile retains the excluded IDs and the position of the last clear command. Chat learning reads only the current message and never replays the transcript.
 
 Turning memory off leaves live context enabled. Clearing a profile preserves preferences and the transcript, including previous memory reports. The framework excludes memory commands and reports from subsequent chat model inputs.
+
+## Measure extraction with a live worker
+
+From the repository root, run `ALOOP_LIVE_CODEX=1 go test -run '^TestLiveMemory$' -count=3 -timeout=60m -v .` with a signed-in Codex CLI. This optional test uses aloop's Codex provider and temporary inboxes. It scripts chat answers and sends only the learning calls to the worker. The [22 synthetic conversations](../memory_score_test.go) include English and Korean messages dated one day apart. Some end with a simulated Google sample. One run takes up to 55 worker calls.
+
+The test reports failed case counts by category. Each required pattern must match at least one fact. The duplicate cases require exactly one match. Forbidden patterns flag unwanted facts. A relative date is allowed when the same fact gives its calendar date. These checks can miss paraphrases or reject valid wording. A successful test run means scoring completed, even if some cases failed.

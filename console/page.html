@@ -105,7 +105,12 @@
             {{if eq .Source "chat"}}<span class="tile lavender"><i aria-hidden="true" class="icon chat"></i></span>{{else}}<span class="tile mint"><i aria-hidden="true" class="icon diagram"></i></span>{{end}}
             <div>
               <p>{{.Text}}</p>
-              <div class="memory-meta"><span>{{if eq .Source "chat"}}From chat{{else}}Inferred from connected sources{{end}}</span><time datetime="{{.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}">Updated {{(.UpdatedAt.In $.Location).Format "02 Jan 2006, 15:04 MST"}}</time></div>
+              <div class="memory-meta">
+                <span>{{if eq .Source "chat"}}{{with .LatestSourceMessageID}}<a href="/chat?source={{.}}">From chat</a>{{else}}From chat{{end}}{{else}}Inferred from connected sources{{end}}</span>
+                <time datetime="{{.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}">Updated {{(.UpdatedAt.In $.Location).Format "02 Jan 2006, 15:04 MST"}}</time>
+                {{$confirmed := .ConfirmedAt}}{{if $confirmed.IsZero}}{{$confirmed = .UpdatedAt}}{{end}}
+                <time datetime="{{$confirmed.Format "2006-01-02T15:04:05Z07:00"}}">Last confirmed {{($confirmed.In $.Location).Format "02 Jan 2006, 15:04 MST"}}</time>
+              </div>
             </div>
           </article>
         {{else}}

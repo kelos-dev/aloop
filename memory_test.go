@@ -1,13 +1,19 @@
 package aloop
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	bolt "go.etcd.io/bbolt"
 )
 
 func TestMemoryLearnsAcrossRestarts(t *testing.T) {
@@ -65,8 +71,8 @@ func TestMemoryLearnsAcrossRestarts(t *testing.T) {
 			return json.RawMessage(`{"facts":[{"key":"indigo","text":"The user leads Indigo."}]}`), nil
 		}
 		facts := data["memory"].([]Memory)
-		if len(facts) != 1 || facts[0].UpdatedAt.IsZero() || facts[0] != Memories(ctx)[0] {
-			t.Fatalf("unexpected facts: %v", facts)
+		if len(facts) != 1 || facts[0].UpdatedAt.IsZero() || facts[0].ConfirmedAt.IsZero() || len(facts[0].SourceMessageIDs) != 0 || !reflect.DeepEqual(facts, Memories(ctx)) {
+			t.Fatal("unexpected memory input")
 		}
 		switch calls {
 		case 1:
@@ -180,13 +186,13 @@ func TestMemoryCommandsAndExtractionFailure(t *testing.T) {
 
 func TestMemoryLimits(t *testing.T) {
 	var p memoryProfile
-	p.remember(fact{"name", "Name is Alex."}, "chat")
+	p.remember(fact{"name", "Name is Alex."}, "chat", "user:1")
 	for i := range 30 {
-		p.remember(fact{fmt.Sprintf("topic-%d", i), fmt.Sprintf("Project %d", i)}, "user_context")
+		p.remember(fact{fmt.Sprintf("topic-%d", i), fmt.Sprintf("Project %d", i)}, "user_context", "")
 	}
-	p.remember(fact{"invalid key", "No"}, "chat")
-	p.remember(fact{"too-long", strings.Repeat("a", 201)}, "chat")
-	p.remember(fact{"duplicate", "Project 29"}, "user_context")
+	p.remember(fact{"invalid key", "No"}, "chat", "user:1")
+	p.remember(fact{"too-long", strings.Repeat("a", 201)}, "chat", "user:1")
+	p.remember(fact{"duplicate", "Project 29"}, "user_context", "")
 	if len(p.Facts) != 24 || p.Facts[0].Key != "name" || p.Facts[1].Key != "topic-7" || p.Facts[23].Key != "topic-29" {
 		t.Fatalf("unexpected retention: %+v", p.Facts)
 	}
@@ -225,5 +231,145 @@ func TestMemorySnapshotUsesCurrentScope(t *testing.T) {
 	got, err = agent.MemorySnapshot()
 	if err != nil || !got.Enabled || len(got.Facts) != 0 {
 		t.Fatalf("other profile: %+v %v", got, err)
+	}
+}
+
+func TestChatMemorySourcesAndControls(t *testing.T) {
+	db, err := OpenInbox(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const scope = "google:test@example.invalid"
+	const team = `{"facts":[{"key":"team","text":"Leads Indigo."}]}`
+	const revision = `{"facts":[{"key":"team","text":"Leads Violet."}]}`
+	var extraction string
+	worker := modelFunc(func(_ context.Context, prompt string, input any) (json.RawMessage, error) {
+		data, err := json.Marshal(input)
+		if err != nil || bytes.Contains(data, []byte(scope)) || strings.Contains(prompt, scope) || bytes.Contains(data, []byte("source_message_ids")) {
+			t.Fatal("unexpected private metadata in model input")
+		}
+		if prompt == memoryProtocol {
+			if extraction == "" {
+				t.Fatal("unexpected extraction")
+			}
+			return json.RawMessage(extraction), nil
+		}
+		return json.RawMessage(`{"answer":"OK"}`), nil
+	})
+	a, err := New(db, "Assist", time.UTC, PromptTriage(worker), worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a = a.WithMemory(func() string { return scope })
+	turn := func(id, text, output string) memoryProfile {
+		t.Helper()
+		extraction = output
+		if err := db.SendChat(id, text, ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.RunOnce(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		p, err := db.memory(scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	turn("one", "I lead Indigo.", team)
+	p := turn("two", "I now lead Violet.", revision)
+	if len(p.Facts) != 1 || p.Facts[0].Text != "Leads Violet." || !slices.Equal(p.Facts[0].SourceMessageIDs, []string{"user:one", "user:two"}) {
+		t.Fatal("revision did not preserve the supporting messages")
+	}
+	updated := p.Facts[0].UpdatedAt
+	p = turn("three", "I still lead Violet.", revision)
+	ids := []string{"user:one", "user:two", "user:three"}
+	if len(p.Facts) != 1 || !slices.Equal(p.Facts[0].SourceMessageIDs, ids) || !p.Facts[0].UpdatedAt.Equal(updated) || p.Facts[0].ConfirmedAt.Before(updated) {
+		t.Fatal("confirmation changed the update date or lost evidence")
+	}
+	turn("four", "I run the guild.", `{"facts":[{"key":"guild","text":"Leads guild.","source_message_ids":["user:other"]}]}`)
+	p = turn("forget", "/memory forget team", "")
+	if len(p.Facts) != 0 || !slices.Equal(p.ForgottenKeys, []string{"team"}) || !slices.Equal(p.ForgottenMessageIDs, ids) {
+		t.Fatal("forget did not retain only the blocked key and supporting IDs")
+	}
+	if err := db.QueueInitialLearning(scope, []string{"Gmail"}); err != nil {
+		t.Fatal(err)
+	}
+	extraction = team
+	if err := a.WithUserContext(func(context.Context) ContextSample {
+		return ContextSample{Data: "Indigo roster and plan"}
+	}).RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	turn("off", "/memory off", "")
+	p = turn("paused", "I work on Clover.", "")
+	if len(p.Facts) != 0 || !p.Disabled {
+		t.Fatal("connected evidence restored a forgotten fact")
+	}
+	turn("on", "/memory on", "")
+	p = turn("again", "I lead Indigo again.", team)
+	if len(p.ForgottenKeys) != 0 || len(p.Facts) != 1 || !slices.Equal(p.Facts[0].SourceMessageIDs, []string{"user:again"}) || !slices.Equal(p.ForgottenMessageIDs, ids) {
+		t.Fatal("a fresh disclosure should lift the block and use only fresh evidence")
+	}
+	p = turn("clear", "/memory clear", "")
+	if !p.Disabled || len(p.Facts)+len(p.ForgottenKeys)+len(p.ForgottenMessageIDs) != 0 || p.Initial != nil {
+		t.Fatal("clear did not reset the profile")
+	}
+	if err := db.db.View(func(tx *bolt.Tx) error {
+		if p.ClearedThrough != binary.BigEndian.Uint64(tx.Bucket(chatIDs).Get([]byte("user:clear"))) {
+			t.Fatal("clear did not record its chat position")
+		}
+		profiles := tx.Bucket(chatProfiles)
+		if profiles.Stats().KeyN != 5 {
+			t.Fatal("unexpected profile records")
+		}
+		for _, id := range []string{"user:one", "user:two", "user:three", "user:four", "user:again"} {
+			if string(profiles.Get([]byte(id))) != scope {
+				t.Fatal("missing profile for an answered turn")
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMemoryConfirmationAndRetention(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	file, err := bolt.Open(path, 0600, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Update(func(tx *bolt.Tx) error {
+		b, err := tx.CreateBucket(memories)
+		if err != nil {
+			return err
+		}
+		return b.Put([]byte("local"), []byte(`{"Facts":[{"key":"club","text":"Runs the club.","source":"user_context","updated_at":"2020-01-01T00:00:00Z"}]}`))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := OpenInbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p, err := db.memory("local")
+	if err != nil || len(p.Facts) != 1 || !p.Facts[0].ConfirmedAt.Equal(p.Facts[0].UpdatedAt) {
+		t.Fatal("a fact without a confirmation date should use the update date")
+	}
+	updated := p.Facts[0].UpdatedAt
+	for i := range 23 {
+		p.remember(fact{fmt.Sprintf("project-%d", i), fmt.Sprintf("Project %d", i)}, "user_context", "")
+	}
+	p.Facts[1].ConfirmedAt = updated.Add(time.Hour)
+	p.remember(fact{"club", "Runs the club."}, "user_context", "")
+	p.remember(fact{"guild", "Runs the guild."}, "user_context", "")
+	if len(p.Facts) != 24 || p.Facts[0].Key != "club" || !p.Facts[0].UpdatedAt.Equal(updated) || !p.Facts[0].ConfirmedAt.After(updated) || p.Facts[1].Key != "project-1" {
+		t.Fatal("expected to keep the confirmed fact and evict the least recently confirmed inference")
 	}
 }
