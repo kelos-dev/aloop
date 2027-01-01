@@ -3,6 +3,7 @@ package console
 import (
 	"context"
 	"crypto/ecdh"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -120,6 +121,15 @@ func (p *BrowserPush) Run(ctx context.Context) {
 	}
 }
 
+func notificationBody(text string) string {
+	const limit = 120
+	body := []rune(strings.Join(strings.Fields(text), " "))
+	if len(body) > limit {
+		return string(body[:limit-1]) + "…"
+	}
+	return string(body)
+}
+
 func (p *BrowserPush) deliver(ctx context.Context, retry map[string]time.Time) error {
 	batch, err := p.inbox.PendingBrowserPushes()
 	if err != nil {
@@ -138,7 +148,9 @@ func (p *BrowserPush) deliver(ctx context.Context, retry map[string]time.Time) e
 		if _, waiting := retry[item.Subscription.Endpoint]; waiting {
 			continue
 		}
-		payload, err := json.Marshal(map[string]string{"id": item.ID, "role": item.Role})
+		// A fixed-size tag leaves room for the preview even if every character needs a JSON escape.
+		tag := fmt.Sprintf("%x", sha256.Sum256([]byte(item.ID)))
+		payload, err := json.Marshal(map[string]string{"tag": tag, "body": notificationBody(item.Text)})
 		if err != nil {
 			return err
 		}

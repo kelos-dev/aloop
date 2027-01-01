@@ -65,9 +65,9 @@ func (i *Inbox) UnsubscribeBrowser(endpoint string) error {
 }
 
 type BrowserPush struct {
-	ID, Role     string
-	Subscription webpush.Subscription
-	sequence     uint64
+	ID, Role, Text string
+	Subscription   webpush.Subscription
+	sequence       uint64
 }
 
 // PendingBrowserPushes returns the first unread alert or answer for each device.
@@ -81,12 +81,12 @@ func (i *Inbox) PendingBrowserPushes() ([]BrowserPush, error) {
 			}
 			c := tx.Bucket(chatLog).Cursor()
 			for k, v := c.Seek(binary.BigEndian.AppendUint64(nil, device.Cursor+1)); k != nil; k, v = c.Next() {
-				var m struct{ ID, Role string }
+				var m struct{ ID, Role, Text string }
 				if err := json.Unmarshal(v, &m); err != nil {
 					return err
 				}
 				if m.Role == "notification" || m.Role == "assistant" {
-					pushes = append(pushes, BrowserPush{m.ID, m.Role, device.Subscription, binary.BigEndian.Uint64(k)})
+					pushes = append(pushes, BrowserPush{m.ID, m.Role, m.Text, device.Subscription, binary.BigEndian.Uint64(k)})
 					break
 				}
 			}
