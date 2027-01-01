@@ -1,9 +1,13 @@
+self.addEventListener('install', event => {
+  event.waitUntil(self.skipWaiting());
+});
+
 self.addEventListener('push', event => {
-  const {id, role} = event.data?.json() || {};
+  const {tag, body} = event.data?.json() || {};
   event.waitUntil(self.registration.showNotification('aloop', {
-    body: role === 'assistant' ? 'You have a new chat reply.' : 'You have a new agent notification.',
+    body,
     icon: '/assets/mark.png',
-    tag: id,
+    tag,
   }));
 });
 

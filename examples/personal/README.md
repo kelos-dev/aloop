@@ -370,7 +370,7 @@ The server reads up to five distinct repositories directly from GitHub.com. It p
 
 ## Browser notifications
 
-On the private **Notifications** page, choose **Enable notifications** and allow the browser prompt. Each subscribed device receives new agent alerts and chat replies even when the dashboard tab is closed. The system notification shows a generic message. Tap it to open the conversation in private chat. Choose **Disable notifications** to turn them off for that browser.
+On the private **Notifications** page, choose **Enable notifications** and allow the browser prompt. Each subscribed device receives new agent alerts and chat replies even when the dashboard tab is closed. The system notification shows a preview of up to 120 characters of the message. Depending on your device’s settings, this text can appear on the lock screen. Tap the notification to open the conversation in private chat. Choose **Disable notifications** to turn them off for that browser.
 
 Dev has Web Push configured. For your own deployment, set `web_push_contact` to the operator’s HTTPS contact page or a `mailto:` address alongside `web_listen` and the dashboard password. Serve the dashboard over HTTPS or localhost. aloop generates the signing key once and stores it, device subscriptions, and each device’s delivery position in the inbox database. Registering a device starts with future messages. On iPhone or iPad, add aloop to the Home Screen and enable notifications from there. [WebKit’s Home Screen Web Push guide](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)
 
