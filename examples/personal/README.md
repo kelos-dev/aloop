@@ -380,6 +380,8 @@ Open **Chat** in the private dashboard to ask aloop a question. Notifications ap
 
 User messages go directly to the same worker that handles signals. Messages and pending replies survive restarts. Chat can search [Gmail](#gmail) and read linked Gmail or Maildir messages, including emails whose signals have already been handled. It cannot send mail.
 
+Ask “What did we decide about the Indigo launch?” to have aloop search earlier messages, replies and notifications. Chat and scheduled summaries can look up the ten most recent matches. Searches skip pending questions, memory commands and their reports. Forgetting a fact or clearing memory leaves the messages in Chat, so search can still find them.
+
 Chat opens at the **New messages** divider above the first unread reply or notification. When the end of a message comes into view in the active chat tab, aloop saves that read position for all your devices. Use **Later messages** to page through a backlog. The latest page updates automatically and offers **Jump to new messages** if a message arrives while you’re reading further up. Sending a question takes you to the conversation at that turn.
 
 To set a standing preference, say “From now on, notify me immediately about Maya’s email.” Open **Agent preferences** in the sidebar to see the active rules. Ask “Forget the rule about Maya” to remove one. aloop stores each change with its chat acknowledgment in the inbox database. Chat receives the active rules on each turn. Inbox triage and the worker share the same rules for each batch, including after a restart.
