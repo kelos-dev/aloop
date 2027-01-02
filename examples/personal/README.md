@@ -388,6 +388,18 @@ To set a standing preference, say “From now on, notify me immediately about Ma
 
 A notification keeps the entry that triggered it, including its source reference. A digest can cite multiple email entries through the worker's `email_sources` field. Existing notifications are imported on first startup. An earlier email notification can recover its source from its effect receipt; an earlier timer-only digest has only its saved text.
 
+### Web search
+
+Set `"web_search": true` at the top level of `aloop.json` to let Chat and your scheduled summaries search the public web. It defaults to off. [Dev enables it](deploy/dev/aloop.json). Try “Which features became stable in Kubernetes 1.35?” or “Every Monday morning, summarize recent public announcements from NASA and link the sources.”
+
+Search uses the Codex worker’s existing login and model. At startup, aloop rejects this setting with any other worker provider or if the Codex home contains `AGENTS.md` or `AGENTS.override.md`. Keep that directory free of global instructions. Codex reads them even when it ignores user configuration.
+
+The worker can read private sources first, then request one web search per answer. It is asked to leave private details out of the question. **The question goes to OpenAI. This safeguard relies on the model following the request.** The separate search call receives only that question and the local date from aloop. It gets no standing prompt, chat history, memory, mail, Docs or calendar. It can search and open cached results, with no shell, file tools, apps or browser interaction. The ordinary worker has native web search disabled. Signal work, including the inbox digest, cannot call the lookup.
+
+The search call has 45 seconds and can return up to 8 KiB. Cached results can be out of date. Chat reports a failed search or missing sources. For a supported answer, aloop includes up to three links that Codex cited and reported in its search results or opened pages.
+
+After the search, aloop accepts only an answer. It blocks further tool calls and preference or schedule changes. Web text is untrusted and never serves as memory evidence or permission. These limits reduce the risk from misleading pages, but a page can still mislead the model. Check the sources before relying on an answer. Search questions and raw results are not logged by aloop. Finished scheduled messages follow the usual delivery path, including stdout.
+
 ### Scheduled notifications
 
 Use **Chat** to manage the inbox digest, one-time reminders and recurring summaries. Try these requests.
@@ -405,7 +417,7 @@ Times follow the configured time zone. Chat schedules are stored in the inbox da
 
 The inbox digest triggers triage with pending and deferred mail. Ask in Chat to save preferences about what the digest should include.
 
-Other scheduled summaries can look up current Gmail, Google Docs and Calendar information with the connected account. They can only notify you. They cannot send a message to someone else, edit a task or change a schedule. Results appear in Chat and Notifications and use the same [browser notifications](#browser-notifications) as other alerts.
+Other scheduled summaries can look up current Gmail, Google Docs and Calendar information with the connected account and use [web search](#web-search) when enabled. They can only notify you. They cannot send a message to someone else, edit a task or change a schedule. Results appear in Chat and Notifications and use the same [browser notifications](#browser-notifications) as other alerts.
 
 ## Memory
 
@@ -462,4 +474,4 @@ Choose a worker provider from the table. Explicitly selecting one of these for t
 | `codex` | Install Codex CLI supporting `exec --ignore-user-config` and sign in using file credential storage. Set `codex_home` to the absolute directory containing `auth.json`, or use `CODEX_HOME` or the default `~/.codex`. The CLI manages the file. Optionally set `model`. |
 | `openai-compatible` | Set `base_url` and `model` for an endpoint supporting Chat Completions. The client reads the key from `OPENAI_API_KEY` by default. Use `key_env` to select a different variable, or leave the key unset for a local endpoint. |
 
-aloop checks tool names, arguments, and inbox IDs before dispatching calls. The CLIs run in temporary working directories. For Codex, aloop reads the CLI’s model catalog and applies tool settings to a temporary copy so the model returns JSON with its native tools disabled. aloop executes the registered tools.
+aloop checks tool names, arguments, and inbox IDs before dispatching calls. The CLIs run in temporary working directories. For Codex, aloop reads the CLI’s model catalog and applies tool settings to a temporary copy so the worker returns JSON with its native tools disabled. aloop executes the registered tools. Only the separate [web search](#web-search) call enables cached search.
