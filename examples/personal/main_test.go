@@ -173,3 +173,13 @@ func TestWebSearchConfiguration(t *testing.T) {
 		t.Fatalf("expected a Codex worker requirement, got %v", err)
 	}
 }
+
+func TestChatStepsConfiguration(t *testing.T) {
+	var cfg config
+	if err := json.Unmarshal([]byte(`{}`), &cfg); err != nil || cfg.ChatSteps {
+		t.Fatal("expected chat steps off by default")
+	}
+	if err := json.Unmarshal([]byte(`{"chat_steps":true}`), &cfg); err != nil || !cfg.ChatSteps {
+		t.Fatal("expected chat steps enabled")
+	}
+}

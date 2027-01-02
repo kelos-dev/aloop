@@ -45,16 +45,21 @@ Use the web result to answer the original question. No tools, actions, schedule 
 Return exactly one JSON object with only the string field "answer". Put all user-facing text inside that string. Do not output prose outside the JSON or use code fences.
 Example response: {"answer":"The exhibition runs from May 1 to May 6."}`
 
-func (a *Agent) answerWithWeb(ctx context.Context, prompt string, input map[string]any, call toolCall) (chatReply, error) {
+func (a *Agent) answerWithWeb(ctx context.Context, prompt string, input map[string]any, call toolCall, recording *chatRecording) (chatReply, error) {
 	const failed = "I couldn’t complete the web search. Please try again."
+	recording.start("Web search", "", call.Args["query"])
 	if call.Entry != "" || webSearchSpec.validateArgs(call.Args) != nil {
+		recording.finish(nil, errors.New("No search sent. Expected only a nonempty query."))
+		recording.fallback(failed)
 		return chatReply{Answer: failed}, ctx.Err()
 	}
 	// Keep cancellation and deadlines without passing the user's background to the provider.
 	searchCtx, cancel := context.WithTimeout(context.WithValue(ctx, userContextKey{}, background{}), 45*time.Second)
 	result, err := a.webSearch(searchCtx, call.Args["query"], time.Now().In(a.location).Format(time.DateOnly))
 	cancel()
+	recording.finish(result, err)
 	if err != nil || ctx.Err() != nil {
+		recording.fallback(failed)
 		return chatReply{Answer: failed}, ctx.Err()
 	}
 	delete(input, "tools")
@@ -68,7 +73,7 @@ func (a *Agent) answerWithWeb(ctx context.Context, prompt string, input map[stri
 	var reply struct {
 		Answer string `json:"answer"`
 	}
-	err = ask(ctx, a.worker, prompt+webAnswerProtocol, input, &reply)
+	err = ask(ctx, a.worker, prompt+webAnswerProtocol, input, &reply, recording)
 	if ctx.Err() != nil {
 		return chatReply{}, ctx.Err()
 	}
@@ -77,6 +82,7 @@ func (a *Agent) answerWithWeb(ctx context.Context, prompt string, input map[stri
 	}
 	answer := strings.TrimSpace(reply.Answer)
 	if err != nil || answer == "" {
+		recording.fallback(fallback)
 		return chatReply{Answer: fallback}, nil
 	}
 	return chatReply{Answer: citeWebSources(answer, result.Links)}, nil

@@ -27,6 +27,7 @@ type PendingSignal struct {
 }
 
 type Inbox struct {
+	steps *chatSteps
 	db    *bolt.DB
 	wake  chan struct{}
 	runMu sync.Mutex

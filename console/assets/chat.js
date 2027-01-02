@@ -3,6 +3,8 @@ const jump = document.querySelector('.jump-unread');
 const interactions = document.querySelector('#interactions');
 const later = document.querySelector('#later-messages');
 const query = new URLSearchParams(location.search);
+const viewingHistory = () => query.has('before') || !later.hidden;
+const completedSteps = '.inline-steps .steps[data-attempt]:not([data-running])';
 const divider = () => transcript.querySelector('.unread-divider');
 let saving = false;
 let frame = 0;
@@ -57,6 +59,80 @@ document.addEventListener('visibilitychange', scheduleReadCheck);
 scheduleReadCheck();
 scheduleRefresh();
 
+transcript.addEventListener('click', event => {
+  if (!event.target.matches('.steps-link') || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  toggleSteps(event.target);
+});
+
+function toggleSteps(link) {
+  const message = link.closest('article');
+  if (link.ariaExpanded === 'true') {
+    link.ariaExpanded = 'false';
+    message.nextElementSibling.remove();
+    return;
+  }
+  link.ariaExpanded = 'true';
+  const panel = document.createElement('div');
+  panel.className = 'inline-steps';
+  panel.setAttribute('aria-live', 'off');
+  message.after(panel);
+  return loadSteps(panel, link.href);
+}
+
+async function loadSteps(panel, url) {
+  if (!panel.isConnected) return;
+  const refresh = () => loadSteps(panel, url);
+  if (document.hidden) return window.setTimeout(refresh, 4000);
+  const opening = !panel.querySelector('.steps');
+  if (opening) panel.textContent = 'Loading steps…';
+  let error = 'Couldn’t load steps.';
+  try {
+    const response = await fetch(url, {cache: 'no-store'});
+    if (response.status === 401 || response.status === 403) error = 'Sign in again to see steps.';
+    if (!response.ok) throw new Error();
+    const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+    if (!panel.isConnected) return;
+    const next = page.querySelector('.steps');
+    if (!next) throw new Error();
+    updateSteps(panel, next);
+    if (opening) (next.querySelector('summary') || next).scrollIntoView({block: 'nearest'});
+    if (next.hasAttribute('data-running')) {
+      window.setTimeout(refresh, 4000);
+    } else if (viewingHistory()) {
+      scheduleRefresh();
+    }
+  } catch {
+    const retry = document.createElement('button');
+    retry.textContent = 'Retry';
+    retry.addEventListener('click', () => loadSteps(panel, url));
+    panel.replaceChildren(error + ' ', retry);
+  }
+}
+
+// Within one attempt, only the last call can finish and new calls can follow.
+// Keep the original details and input fields so focus and scroll stay put.
+function updateSteps(panel, next) {
+  const current = panel.querySelector('.steps');
+  if (!next.dataset.attempt || current?.dataset.attempt !== next.dataset.attempt || !current.querySelector('details')) {
+    panel.replaceChildren(next);
+    return;
+  }
+  current.toggleAttribute('data-running', next.hasAttribute('data-running'));
+  current.querySelector('.step-question').replaceWith(next.querySelector('.step-question'));
+  const calls = current.querySelectorAll('details');
+  next.querySelectorAll('details').forEach((call, index) => {
+    const prior = calls[index];
+    if (!prior) {
+      current.append(call);
+    } else if (prior.hasAttribute('data-running') && !call.hasAttribute('data-running')) {
+      prior.removeAttribute('data-running');
+      prior.firstElementChild.replaceChildren(...call.firstElementChild.childNodes);
+      prior.append(...Array.from(call.children).slice(prior.children.length));
+    }
+  });
+}
+
 interactions.addEventListener('click', event => {
   if (!event.target.matches('.memory-link') || event.ctrlKey || event.metaKey || event.shiftKey) return;
   event.preventDefault();
@@ -88,7 +164,8 @@ interactions.addEventListener('submit', async event => {
 });
 
 function scheduleRefresh() {
-  if ((query.has('before') || !later.hidden) && !interactions.querySelector('[data-running]')) return;
+  if (viewingHistory() && !interactions.querySelector('[data-running]') && !transcript.querySelector(completedSteps)) return;
+  window.clearTimeout(refreshTimer);
   refreshTimer = window.setTimeout(refreshChat, 4000);
 }
 
@@ -146,13 +223,18 @@ async function refreshChat() {
     }
     const last = transcript.querySelector('article:last-of-type');
     if (last) url.searchParams.set('after', last.dataset.messageId);
+    const completed = transcript.querySelectorAll(completedSteps);
     const response = await fetch(url, {cache: 'no-store', signal: request.signal});
     document.querySelector('#chat-sign-in').hidden = response.status !== 401;
+    if (response.status === 401 || response.status === 403) {
+      for (const steps of completed) steps.replaceWith('Sign in again to see steps.');
+    }
     if (!response.ok) return;
     const page = new DOMParser().parseFromString(await response.text(), 'text/html');
     const next = page.querySelector('#conversation');
     if (next) {
-      if (query.has('before') || !later.hidden) {
+      discardMissingSteps(completed, next.dataset.attempts);
+      if (viewingHistory()) {
         updateInteractions(next.querySelector('#interactions'));
         return;
       }
@@ -171,19 +253,27 @@ async function refreshChat() {
   }
 }
 
+// Completed calls stop polling. The Chat refresh carries only opaque IDs.
+function discardMissingSteps(completed, attempts) {
+  const retained = new Set(attempts?.split(' '));
+  for (const steps of completed) {
+    if (!retained.has(steps.dataset.attempt)) steps.replaceWith('Steps are no longer available.');
+  }
+}
+
 function updateTranscript(next) {
   const atEnd = transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop < 32;
   const existing = new Map(Array.from(transcript.querySelectorAll('article'), node => [node.dataset.messageId, node]));
   let firstArrival;
   for (const incoming of next.querySelectorAll('article')) {
     const current = existing.get(incoming.dataset.messageId);
-    if (incoming.dataset.answerTo) finishQuestion(existing.get(incoming.dataset.answerTo));
     if (!current) {
       transcript.querySelector('.empty')?.remove();
       const marker = incoming.previousElementSibling?.matches('.unread-divider') && !divider()
         ? incoming.previousElementSibling : null;
       if (marker) interactions.before(marker);
       interactions.before(incoming);
+      if (incoming.dataset.answerTo) finishQuestion(existing.get(incoming.dataset.answerTo), incoming);
       if (!firstArrival && incoming.hasAttribute('data-unread')) {
         firstArrival = marker || incoming;
       }
@@ -193,17 +283,38 @@ function updateTranscript(next) {
     if (!incoming.querySelector(':scope > small')) finishQuestion(current);
   }
   updateInteractions(next.querySelector('#interactions'));
-  if (atEnd && document.hasFocus()) {
+  if (atEnd && document.hasFocus() && !transcript.querySelector('.inline-steps')) {
     if (firstArrival) scrollToMessage(firstArrival);
     else transcript.scrollTop = transcript.scrollHeight;
   }
 }
 
-function finishQuestion(question) {
+function finishQuestion(question, answer) {
   const pending = question?.querySelector(':scope > small');
-  if (pending) {
-    pending.remove();
-    question.querySelector(':scope > a').hidden = false;
+  if (!pending) return;
+  const open = pending.querySelector('[aria-expanded="true"]');
+  // A poll can include the updated question before its answer.
+  if (open && !answer) return;
+  const panel = open && question.nextElementSibling;
+  const bounds = panel?.getBoundingClientRect();
+  const focus = document.activeElement;
+  pending.remove();
+  question.querySelector(':scope > a').hidden = false;
+  if (!panel) return;
+  const link = answer.querySelector('.steps-link');
+  if (!link) {
+    panel.remove();
+    return;
+  }
+  const offsets = Array.from(panel.querySelectorAll('pre'), field => [field, field.scrollTop]);
+  link.ariaExpanded = 'true';
+  answer.after(panel);
+  for (const [field, offset] of offsets) field.scrollTop = offset;
+  if (focus === open) link.focus({preventScroll: true});
+  if (panel.contains(focus)) focus.focus({preventScroll: true});
+  const viewport = transcript.getBoundingClientRect();
+  if (bounds.top < viewport.bottom && bounds.bottom > viewport.top) {
+    transcript.scrollTop += panel.getBoundingClientRect().top - bounds.top;
   }
 }
 

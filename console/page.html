@@ -20,7 +20,7 @@
   <nav aria-label="Workspace">
     <a href="/" {{if eq .Path "/"}}aria-current="page"{{end}}><i aria-hidden="true" class="icon grid"></i>Overview</a>
     <a href="/inbox" {{if eq .Path "/inbox"}}aria-current="page"{{end}}><i aria-hidden="true" class="icon inbox"></i>Signal inbox</a>
-    <a href="/chat" {{if eq .Path "/chat"}}aria-current="page"{{end}}><i aria-hidden="true" class="icon chat"></i>Chat</a>
+    <a href="/chat" {{if eq .Path "/chat" "/chat/steps"}}aria-current="page"{{end}}><i aria-hidden="true" class="icon chat"></i>Chat</a>
     {{if .KelosEnabled}}<a href="/kelos" {{if eq .Path "/kelos"}}aria-current="page"{{end}}><i aria-hidden="true" class="icon diagram"></i>Kelos</a>{{end}}
     <a href="/notifications" {{if eq .Path "/notifications"}}aria-current="page"{{end}}><i aria-hidden="true" class="icon bell"></i>Notifications</a>
     {{if .MergedPRsEnabled}}<a href="/merged-prs" {{if .MergedPRs}}aria-current="page"{{end}}>{{template "merge-icon"}}Merged PRs</a>{{end}}
@@ -35,7 +35,7 @@
   <main id="main"{{if eq .Path "/chat"}} class="chat-page"{{end}}>
     <header class="heading">
       <div>{{if ne .Path "/chat"}}<p class="date">{{.Date}}</p>{{end}}<h1>{{if eq .Path "/"}}Agent overview{{else}}{{.Title}}{{end}}</h1></div>
-      {{if not .Locked}}<div class="refresh">{{if .SignedIn}}<form method="post" action="/logout"><button type="submit">Sign out</button></form>{{end}}<span>Updated {{.Time}}</span><a href="{{.Path}}{{if .Reply}}?reply={{.Reply.ID}}{{else if .Filter}}?state={{.Filter}}{{else if and .Kelos .Kelos.Selected}}?session={{.Kelos.Selected.Name}}{{end}}" aria-label="Refresh {{.Title}}"><i aria-hidden="true" class="icon refresh"></i>Refresh</a></div>{{end}}
+      {{if not .Locked}}<div class="refresh">{{if .SignedIn}}<form method="post" action="/logout"><button type="submit">Sign out</button></form>{{end}}<span>Updated {{.Time}}</span><a href="{{.Path}}{{if .QuestionID}}?question={{.QuestionID}}{{else if .Reply}}?reply={{.Reply.ID}}{{else if .Filter}}?state={{.Filter}}{{else if and .Kelos .Kelos.Selected}}?session={{.Kelos.Selected.Name}}{{end}}" aria-label="Refresh {{.Title}}"><i aria-hidden="true" class="icon refresh"></i>Refresh</a></div>{{end}}
     </header>
     {{if and .Locked .PrivateEnabled}}
       <section class="panel sign-in" aria-labelledby="login-title">
@@ -132,16 +132,49 @@
         {{if .Preferences}}<ul>{{range .Preferences}}<li>{{.Text}}</li>{{end}}</ul>{{else}}<p>No saved preferences yet.</p>{{end}}
         <p>Ask aloop in <a href="/chat#compose">chat</a> to remember or forget a preference.</p>
       </section>
+    {{else if eq .Path "/chat/steps"}}
+      <a class="history-link" href="/chat{{if .QuestionID}}?source={{.QuestionID}}{{end}}">← Back to Chat</a>
+      {{with .Attempt}}
+        {{if .Attempts}}
+          <section class="panel steps" data-attempt="{{.ID}}"{{if or .Running $.QuestionPending}} data-running{{end}} aria-label="Chat steps">
+            <div class="step-question">
+              <p>{{.Question}}</p>
+              <span class="tag">{{if .Running}}Running{{else if .Error}}Failed{{else}}Completed{{end}}</span> Attempt {{.Attempts}}
+              {{if .Error}}<div class="step-error">{{.Error}}</div>{{end}}
+            </div>
+            {{range .Steps}}
+              <details{{if .Running}} data-running{{end}}>
+                <summary>
+                  <span>{{.Kind}}{{if .Tool}} · {{.Tool}}{{end}}</span>
+                  <small>{{if .Running}}Running{{else if lt .Duration 1000000}}&lt;1ms{{else}}{{.Duration.Round 1000000}}{{end}}</small>
+                  {{if .Error}}<span class="step-error">{{.Error}}</span>{{end}}
+                </summary>
+                {{if .Prompt}}<strong>Prompt</strong><pre>{{.Prompt}}</pre>{{end}}
+                <strong>{{if eq .Kind "Tool call"}}Arguments{{else if eq .Kind "Web search"}}Question{{else}}Input{{end}}</strong>
+                <pre>{{.Input}}</pre>
+                {{if not .Running}}
+                  <strong>{{if eq .Kind "Tool call"}}Result{{else if eq .Kind "Web search"}}Answer and links{{else}}Raw reply{{end}}</strong>
+                  <pre>{{.Output}}</pre>
+                  {{if eq .Kind "Memory update"}}<strong>Saved</strong><pre>{{if .Saved}}{{.Saved}}{{else}}No facts saved.{{end}}</pre>{{end}}
+                {{end}}
+              </details>
+            {{else}}<p>{{if .Running}}Waiting for the first call…{{else}}No calls for this question.{{end}}</p>{{end}}
+          </section>
+        {{else}}
+          <section class="panel steps steps-empty"{{if $.QuestionPending}} data-running{{end}}><h2>No steps recorded for this question</h2><p>Steps appear when work starts. Aloop keeps steps for the last 20 questions in memory. Restarting Aloop, forgetting a fact or clearing memory removes all steps.</p></section>
+        {{end}}
+      {{end}}
     {{else if eq .Path "/chat"}}
       {{if .Older}}<a class="history-link" href="/chat?before={{.Older}}">Earlier messages</a>{{end}}
-      <section id="conversation" class="conversation" role="log" aria-label="Conversation" aria-relevant="additions">
+      <section id="conversation" class="conversation" role="log" aria-label="Conversation" aria-relevant="additions"{{if .ChatStepsEnabled}} data-attempts="{{range .ChatAttemptIDs}}{{.}} {{end}}"{{end}}>
         {{range .Chat}}
         {{if eq .ID $.FirstUnread}}<div class="unread-divider" role="separator" aria-label="New messages">New messages</div>{{end}}
         <article class="bubble {{.Role}}" data-message-id="{{.ID}}"{{if eq .Role "assistant"}} data-answer-to="{{.ReplyTo}}"{{end}}{{if .Unread}} data-unread{{end}}>
           <header><strong>{{if eq .Role "user"}}You{{else if eq .Role "notification"}}aloop · Notification{{else}}aloop{{end}}</strong><time>{{(.Sent.In $.Location).Format "02 Jan · 15:04"}}</time></header>
           {{with index $.Quotes .ID}}<blockquote class="markdown">{{markdown .}}</blockquote>{{end}}
           <div class="markdown">{{markdown .Text}}</div>
-          {{if .Pending}}<small>Waiting for aloop…</small>{{end}}{{if ne .Role "notification"}}<a href="/chat?reply={{.ID}}#compose"{{if .Pending}} hidden{{end}}>Reply</a>{{end}}
+          {{if .Pending}}<small>Waiting for aloop…{{if $.ChatStepsEnabled}} <a class="steps-link" aria-expanded="false" href="/chat/steps?question={{.ID}}">Steps</a>{{end}}</small>{{end}}{{if ne .Role "notification"}}<a href="/chat?reply={{.ID}}#compose"{{if .Pending}} hidden{{end}}>Reply</a>{{end}}
+          {{if and $.ChatStepsEnabled (eq .Role "assistant")}}<a class="steps-link" aria-expanded="false" href="/chat/steps?question={{.ReplyTo}}">Steps</a>{{end}}
         </article>
         {{end}}
         {{if not (or .Chat .Google .Setup.Text .ShowFacts .Interactions)}}<div class="panel empty"><h2>Start a conversation</h2><p>Ask aloop a question.</p></div>{{end}}

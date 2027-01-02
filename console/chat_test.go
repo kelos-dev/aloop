@@ -313,3 +313,69 @@ func TestInteractiveChat(t *testing.T) {
 		t.Fatal("interactive messages must not enter conversation history")
 	}
 }
+
+func TestPrivateChatSteps(t *testing.T) {
+	inbox, err := aloop.OpenInbox(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inbox.Close()
+	if err := inbox.PublishNotification("notice", "A notification"); err != nil {
+		t.Fatal(err)
+	}
+	if err := inbox.SendChat("one", "When?", ""); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Password: "password"}
+	handler := testConsole(t, inbox, cfg)
+	session := sessionRequest(handler, "POST", "/login", url.Values{"password": {"password"}}, nil, "").Result().Cookies()[0]
+	get := func(path string) *httptest.ResponseRecorder {
+		return sessionRequest(handler, "GET", path, nil, session, "")
+	}
+	const path = "/chat/steps?question=user%3aone"
+	if strings.Contains(get("/chat").Body.String(), "steps-link") || get(path).Code != http.StatusNotFound {
+		t.Fatal("steps available while disabled")
+	}
+
+	inbox.EnableChatSteps()
+	handler = testConsole(t, inbox, cfg)
+	if body := get("/chat").Body.String(); strings.Count(body, path) != 1 || !strings.Contains(body, "Waiting for aloop") {
+		t.Fatal("expected a Steps link for the pending question only")
+	}
+	if response := get(path); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "Restarting Aloop") ||
+		!strings.Contains(response.Body.String(), `class="panel steps steps-empty" data-running`) {
+		t.Fatal("expected a refreshable empty state and restart notice for a pending question")
+	}
+	worker := chatAnswer(`{"answer":"[fake](https://example.invalid/) <script>alert(1)</script>"}`)
+	a, err := aloop.New(inbox, "Secret prompt </pre><img src=x>", time.UTC, aloop.PromptTriage(worker), worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a = a.WithUserContext(func(context.Context) aloop.ContextSample {
+		return aloop.ContextSample{Data: "</pre><script>mail & calendar</script>"}
+	})
+	if err := a.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	attempt := inbox.ChatSteps("user:one")
+	for _, url := range []string{"/chat", "/chat?after=user%3aone"} {
+		body := get(url).Body.String()
+		if strings.Count(body, path) != 1 || !strings.Contains(body, `class="steps-link" aria-expanded="false"`) ||
+			attempt.ID == "" || !strings.Contains(body, attempt.ID) || strings.Contains(body, "Secret prompt") ||
+			strings.Contains(body, "mail &amp; calendar") || strings.Contains(body, "Waiting for aloop") {
+			t.Fatal("expected a Steps link and an opaque ID without step content")
+		}
+	}
+	signedOut := sessionRequest(handler, "GET", path, nil, nil, "")
+	if signedOut.Code != http.StatusSeeOther || !strings.HasPrefix(signedOut.Header().Get("Location"), "/login?next=") || strings.Contains(signedOut.Body.String(), "Secret prompt") {
+		t.Fatal("expected dashboard sign-in before serving steps")
+	}
+	response := get(path)
+	body := response.Body.String()
+	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" || !strings.Contains(body, "Secret prompt &lt;/pre&gt;&lt;img src=x&gt;") ||
+		!strings.Contains(body, "&lt;/pre&gt;&lt;script&gt;mail &amp; calendar&lt;/script&gt;") ||
+		!strings.Contains(body, "[fake](https://example.invalid/) &lt;script&gt;alert(1)&lt;/script&gt;") || strings.Contains(body, `href="https://example.invalid/`) ||
+		strings.Contains(body, "<script>") || strings.Contains(body, "data-running") || strings.Contains(body, "<details open") || !strings.Contains(body, "<details>") {
+		t.Fatal("expected uncached, collapsed steps with escaped text")
+	}
+}

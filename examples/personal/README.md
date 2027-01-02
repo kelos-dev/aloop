@@ -388,6 +388,16 @@ To set a standing preference, say “From now on, notify me immediately about Ma
 
 A notification keeps the entry that triggered it, including its source reference. A digest can cite multiple email entries through the worker's `email_sources` field. Existing notifications are imported on first startup. An earlier email notification can recover its source from its effect receipt; an earlier timer-only digest has only its saved text.
 
+### Chat steps
+
+Set `"chat_steps": true` at the top level of `aloop.json` to inspect a Chat question. It defaults to off. [Dev enables it](deploy/dev/aloop.json). Sign in to the dashboard and choose **Steps** next to a reply or a waiting question. The calls open below that message. Choose **Steps** again to close them. You can also open the link in a separate tab.
+
+Chat loads the calls only when you open them. While you wait, the list updates in place, moves under the reply when it arrives and keeps updating until any memory update finishes. If a request fails, choose **Retry**.
+
+Expand a call to see the prompt and JSON input Aloop gave the model, its raw reply, tool arguments and results, or the web search question, answer and links. The memory update shows what the worker received, its reply and which facts Aloop saved. Times and errors are visible with the steps closed.
+
+**Steps can contain mail, calendar and memory content.** Aloop keeps only the latest attempt and attempt count for the last 20 Chat questions in process memory. Each field is limited to 64 KiB and cut text ends in `[truncated]`. Restarting Aloop, forgetting a fact or clearing memory removes all recorded steps. The dashboard sends these pages with caching disabled.
+
 ### Web search
 
 Set `"web_search": true` at the top level of `aloop.json` to let Chat and your scheduled summaries search the public web. It defaults to off. [Dev enables it](deploy/dev/aloop.json). Try “Which features became stable in Kubernetes 1.35?” or “Every Monday morning, summarize recent public announcements from NASA and link the sources.”
