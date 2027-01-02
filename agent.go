@@ -42,6 +42,7 @@ type Agent struct {
 	tools       map[string]Tool
 	specs       map[string]ToolSpec
 	chatReads   map[string]chatToolSpec
+	webSearch   WebSearch
 
 	pausedSources    []string
 	scheduledLookups map[string]chatToolSpec
@@ -167,6 +168,8 @@ func ask(ctx context.Context, model Model, prompt string, input map[string]any, 
 	return complete(ctx, model, prompt, input, out)
 }
 
+var errInvalidModelResponse = errors.New("invalid model response")
+
 func complete(ctx context.Context, model Model, prompt string, input map[string]any, out any) error {
 	data, err := model.Complete(ctx, prompt, input)
 	if err != nil {
@@ -175,10 +178,10 @@ func complete(ctx context.Context, model Model, prompt string, input map[string]
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("invalid model response: %w", err)
+		return fmt.Errorf("%w: %w", errInvalidModelResponse, err)
 	}
 	if dec.Decode(new(any)) != io.EOF {
-		return errors.New("unexpected trailing model output")
+		return fmt.Errorf("%w: unexpected trailing model output", errInvalidModelResponse)
 	}
 	return nil
 }

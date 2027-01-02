@@ -553,6 +553,11 @@ func (a *Agent) runChat(ctx context.Context) error {
 var errChatLookupLimit = errors.New("chat lookup limit reached")
 
 func (a *Agent) completeChat(ctx context.Context, prompt string, input map[string]any, sources map[string]Entry) (chatReply, []Entry, error) {
+	if a.webSearch != nil {
+		tools := maps.Clone(input["tools"].(map[string]chatToolSpec))
+		tools[webSearchSpec.Name] = chatToolSpec{ToolSpec: webSearchSpec, Lookup: true}
+		input["tools"] = tools
+	}
 	results := []chatReadResult{}
 	var used []Entry
 	for range 16 {
@@ -571,6 +576,10 @@ func (a *Agent) completeChat(ctx context.Context, prompt string, input map[strin
 		}
 		if step.Answer != "" || step.Tool == "" || step.Preferences != nil || step.Schedules != nil {
 			return chatReply{}, nil, errors.New("expected a chat answer or tool call")
+		}
+		if a.webSearch != nil && step.Tool == webSearchSpec.Name {
+			reply, err := a.answerWithWeb(ctx, prompt, input, step.toolCall)
+			return reply, used, err
 		}
 		if slices.ContainsFunc(results, func(r chatReadResult) bool {
 			return r.Tool == step.Tool && r.Entry == step.Entry && maps.Equal(r.Args, step.Args)

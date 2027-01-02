@@ -37,7 +37,7 @@ The reserved ID `digest` manages the inbox digest. Supply `id`, `at` and `repeat
 
 Each `RunOnce` checks schedules after the queued chat turn and before inbox triage. A due digest appends a fixed schedule signal so the worker can process it alongside pending and deferred mail. Triage and the standing prompt govern that work.
 
-Other due requests run independently of triage. The worker receives the saved task, current context, preferences and read-only `ChatLookup` tools. The host sends its answer through `notify` with a stable key per occurrence. If the worker exhausts its lookups or tries to change settings, the host sends a failure notice and advances the schedule. Model, storage and delivery errors leave the occurrence due for retry. If a restart interrupts processing after the receipt is saved, the agent advances the schedule without repeating the notification.
+Other due requests run independently of triage. The worker receives the saved task, current context, preferences and read-only `ChatLookup` tools. With [web search](build-an-agent.md#allow-reads-from-chat) enabled, the last lookup can search the public web. A search failure produces a message for the user and the schedule advances on successful delivery. If the agent shuts down during search or answer generation, the request stays pending. The host sends its answer through `notify` with a stable key per occurrence. If the worker exhausts its lookups or tries to change settings, the host sends a failure notice and advances the schedule. Model, storage and delivery errors leave the occurrence due for retry. If a restart interrupts processing after the receipt is saved, the agent advances the schedule without repeating the notification.
 
 ## What survives a restart
 

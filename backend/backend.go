@@ -236,6 +236,24 @@ func (c *CLI) writeCodexCatalog(ctx context.Context, dir string) (string, error)
 	return path, os.WriteFile(path, data, 0600)
 }
 
+func (c *CLI) codexArgs(ctx context.Context, dir, search string) ([]string, error) {
+	catalog, err := c.writeCodexCatalog(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	return []string{
+		"exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
+		"--sandbox", "read-only", "--disable", "shell_tool", "--disable", "apps",
+		"--disable", "plugins", "--disable", "hooks", "--disable", "multi_agent",
+		"--disable", "multi_agent_v2", "--disable", "goals", "--disable", "view_image",
+		"--disable", "image_generation", "--disable", "skill_search", "--disable", "sleep_tool",
+		"-c", "model_catalog_json=" + strconv.Quote(catalog), "-c", "agents.enabled=false",
+		"-c", "tools.experimental_request_user_input.enabled=false", "-c", "tools.update_plan.enabled=false",
+		"-c", `approval_policy="never"`, "-c", "web_search=" + strconv.Quote(search),
+		"-c", `cli_auth_credentials_store="file"`, "--output-last-message", filepath.Join(dir, "response"),
+	}, nil
+}
+
 func (c *CLI) Complete(ctx context.Context, prompt string, input any) (json.RawMessage, error) {
 	data, err := json.Marshal(input)
 	if err != nil {
@@ -246,7 +264,6 @@ func (c *CLI) Complete(ctx context.Context, prompt string, input any) (json.RawM
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	output := filepath.Join(dir, "response")
 	args := []string{
 		"-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence",
 		"--output-format", "text", "--system-prompt", prompt,
@@ -254,23 +271,28 @@ func (c *CLI) Complete(ctx context.Context, prompt string, input any) (json.RawM
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	if c.codex {
-		catalog, err := c.writeCodexCatalog(ctx, dir)
+		args, err = c.codexArgs(ctx, dir, "disabled")
 		if err != nil {
 			return nil, err
 		}
-		args = []string{
-			"exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
-			"--sandbox", "read-only", "--disable", "shell_tool", "--disable", "apps",
-			"--disable", "plugins", "--disable", "hooks", "--disable", "multi_agent",
-			"--disable", "multi_agent_v2", "--disable", "goals", "--disable", "view_image",
-			"--disable", "image_generation", "--disable", "skill_search", "--disable", "sleep_tool",
-			"-c", "model_catalog_json=" + strconv.Quote(catalog), "-c", "agents.enabled=false",
-			"-c", "tools.experimental_request_user_input.enabled=false", "-c", "tools.update_plan.enabled=false",
-			"-c", `approval_policy="never"`, "-c", `web_search="disabled"`,
-			"-c", `cli_auth_credentials_store="file"`, "--output-last-message", output,
-		}
 		data = append([]byte("Return one JSON response without calling Codex tools. The host executes any requested aloop tool.\n"+prompt+"\nInput JSON:\n"), data...)
 	}
+	cmd := c.command(ctx, dir, args, data)
+	var stdout bytes.Buffer
+	cmd.Stdout = io.Discard
+	if !c.codex {
+		cmd.Stdout = &stdout
+	}
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("model CLI failed: %w", err)
+	}
+	if c.codex {
+		return os.ReadFile(filepath.Join(dir, "response"))
+	}
+	return stdout.Bytes(), nil
+}
+
+func (c *CLI) command(ctx context.Context, dir string, args []string, data []byte) *exec.Cmd {
 	if c.model != "" {
 		args = append(args, "--model", c.model)
 	}
@@ -281,16 +303,5 @@ func (c *CLI) Complete(ctx context.Context, prompt string, input any) (json.RawM
 	cmd.Dir = dir
 	cmd.Env = c.env
 	cmd.Stdin = bytes.NewReader(data)
-	var stdout bytes.Buffer
-	cmd.Stdout = io.Discard
-	if !c.codex {
-		cmd.Stdout = &stdout
-	}
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("model CLI failed: %w", err)
-	}
-	if c.codex {
-		return os.ReadFile(output)
-	}
-	return stdout.Bytes(), nil
+	return cmd
 }

@@ -42,6 +42,7 @@ type config struct {
 	Prompt            string      `json:"prompt"`
 	Triage            modelConfig `json:"triage"`
 	Worker            modelConfig `json:"worker"`
+	WebSearch         bool        `json:"web_search,omitempty"`
 	Maildir           string      `json:"maildir"`
 	Inbox             string      `json:"inbox"`
 	Notifications     string      `json:"notifications"`
@@ -113,6 +114,31 @@ func codexHome(configured string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(home, ".codex"), nil
+}
+
+func makeWorker(c modelConfig, webSearch bool) (aloop.Model, aloop.WebSearch, error) {
+	if webSearch && c.Provider != "codex" {
+		return nil, nil, errors.New("web_search requires a codex worker")
+	}
+	model, err := makeModel(c)
+	if err != nil || !webSearch {
+		return model, nil, err
+	}
+	home, err := codexHome(c.CodexHome)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Codex reads global instructions even with user config and project docs disabled.
+	for _, name := range []string{"AGENTS.md", "AGENTS.override.md"} {
+		_, err := os.Stat(filepath.Join(home, name))
+		if err == nil {
+			return nil, nil, fmt.Errorf("web_search requires a Codex home without global instructions (%s)", name)
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, nil, err
+		}
+	}
+	return model, model.(*backend.CLI).SearchWeb, nil
 }
 
 func makeTriage(c modelConfig) (aloop.Triage, error) {
@@ -199,7 +225,7 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 			return fmt.Errorf("configure Agora with agora_url and AGORA_TOKEN: %w", err)
 		}
 	}
-	worker, err := makeModel(cfg.Worker)
+	worker, search, err := makeWorker(cfg.Worker, cfg.WebSearch)
 	if err != nil {
 		return err
 	}
@@ -258,6 +284,12 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 	agent, err = agent.WithChatSearch()
 	if err != nil {
 		return err
+	}
+	if search != nil {
+		agent, err = agent.WithWebSearch(search)
+		if err != nil {
+			return err
+		}
 	}
 	agent, err = agent.WithChatSchedules()
 	if err != nil {

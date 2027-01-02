@@ -8,6 +8,7 @@
   "google_redirect_url": "https://dev-aloop.kelos.dev/oauth/google/callback",
   "web_push_contact": "https://github.com/kelos-dev/aloop/issues",
   "web_listen": ":8080",
+  "web_search": true,
   "triage": {"provider": "openai-decisions", "codex_home": "/var/lib/aloop/codex"},
   "worker": {"provider": "codex", "codex_home": "/var/lib/aloop/codex"}
 }

@@ -132,3 +132,44 @@ func TestDecisionsTriageConfiguration(t *testing.T) {
 		}
 	}
 }
+
+func TestWebSearchConfiguration(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PATH", home)
+	if err := os.WriteFile(filepath.Join(home, "codex"), []byte("#!/bin/sh\nexit 1"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "auth.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var cfg config
+	if err := json.Unmarshal([]byte(`{"worker":{"provider":"codex"}}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Worker.CodexHome = home
+	if _, search, err := makeWorker(cfg.Worker, cfg.WebSearch); err != nil || search != nil {
+		t.Fatalf("expected web search off by default: %v", err)
+	}
+	if err := json.Unmarshal([]byte(`{"web_search":true}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, search, err := makeWorker(cfg.Worker, cfg.WebSearch); err != nil || search == nil {
+		t.Fatalf("expected web search enabled: %v", err)
+	}
+	for _, name := range []string{"AGENTS.md", "AGENTS.override.md"} {
+		path := filepath.Join(home, name)
+		if err := os.WriteFile(path, []byte("Global instructions"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := makeWorker(cfg.Worker, cfg.WebSearch); err == nil || !strings.Contains(err.Error(), name) {
+			t.Fatalf("expected startup to reject %s, got %v", name, err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg.Worker.Provider = "claude-code"
+	if _, _, err := makeWorker(cfg.Worker, cfg.WebSearch); err == nil || !strings.Contains(err.Error(), "web_search requires a codex worker") {
+		t.Fatalf("expected a Codex worker requirement, got %v", err)
+	}
+}
