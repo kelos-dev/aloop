@@ -32,6 +32,11 @@ type view struct {
 	KelosEnabled bool
 	Kelos        *kelosView
 	aloop.ChatPage
+	ChatStepsEnabled                              bool
+	ChatAttemptIDs                                []string
+	QuestionID                                    string
+	QuestionPending                               bool
+	Attempt                                       aloop.ChatAttempt
 	Quotes                                        map[string]string
 	Title, Path, Time, Date, Daily, Zone, Filter  string
 	Received, Pending, Handled, Deferred, Effects int
@@ -170,7 +175,7 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 				v.ReturnTo = target.String()
 			}
 		}
-		v.Title = map[string]string{"/": "Overview", "/inbox": "Signal inbox", "/notifications": "Notifications", "/chat": "Chat", "/preferences": "Agent preferences", "/memory": "Memory", "/kelos": "Kelos"}[v.Path]
+		v.Title = map[string]string{"/": "Overview", "/inbox": "Signal inbox", "/notifications": "Notifications", "/chat": "Chat", "/chat/steps": "Steps", "/preferences": "Agent preferences", "/memory": "Memory", "/kelos": "Kelos"}[v.Path]
 		if strings.HasPrefix(v.Path, "/artifacts/") {
 			v.Title = "Artifact"
 		}
@@ -194,7 +199,14 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 					v.Setup = reviewMessage(v.Memory.Initial, cfg.Location)
 				}
 			}
-			if v.Path == "/chat" {
+			if v.Path == "/chat/steps" {
+				v.QuestionID = r.URL.Query().Get("question")
+				question, _ := inbox.ChatMessage(v.QuestionID)
+				v.QuestionPending = question.Pending
+				v.Attempt = inbox.ChatSteps(v.QuestionID)
+			} else if v.Path == "/chat" {
+				v.ChatStepsEnabled = inbox.ChatStepsEnabled()
+				v.ChatAttemptIDs = inbox.ChatAttemptIDs()
 				v.ChatScriptVersion = chatScriptVersion
 				query := r.URL.Query()
 				err = v.loadChat(inbox, query)
@@ -253,6 +265,9 @@ func New(inbox *aloop.Inbox, cfg Config) (http.Handler, error) {
 		render(w, r, &chatDraft{Request: r.PostForm.Get("request"), Message: r.PostForm.Get("message"), Reply: r.PostForm.Get("reply")})
 	})
 	pages := []string{"GET /{$}", "GET /inbox", "GET /notifications", "GET /chat", "GET /preferences", "GET /login"}
+	if inbox.ChatStepsEnabled() {
+		pages = append(pages, "GET /chat/steps")
+	}
 	if cfg.MergedPRs != nil {
 		pages = append(pages, "GET /merged-prs")
 	}

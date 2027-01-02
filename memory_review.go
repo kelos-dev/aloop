@@ -293,7 +293,7 @@ func (a *Agent) reviewFacts(ctx context.Context, scope string, p *memoryProfile,
 		return false
 	}
 	var delta reviewDelta
-	if err := complete(ctx, a.worker, prompt, input, &delta); err != nil || delta.Set == nil && delta.Remove == nil || ctx.Err() != nil || a.memoryScope() != scope {
+	if _, err := complete(ctx, a.worker, prompt, input, &delta); err != nil || delta.Set == nil && delta.Remove == nil || ctx.Err() != nil || a.memoryScope() != scope {
 		return false
 	}
 	return delta.apply(p, review, messages)

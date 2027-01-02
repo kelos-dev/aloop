@@ -143,7 +143,7 @@ func (f fact) normalizedText() string {
 
 // Saved inferences help match corrections to their keys. The current message
 // is the only new evidence, without tools, replies or live connected content.
-func (a *Agent) learn(ctx context.Context, question ChatMessage) {
+func (a *Agent) learn(ctx context.Context, question ChatMessage, recording *chatRecording) {
 	b := turnBackground(ctx)
 	if b.scope == "" || b.profile.Disabled || ctx.Err() != nil || a.memoryScope() != b.scope {
 		return
@@ -154,15 +154,22 @@ func (a *Agent) learn(ctx context.Context, question ChatMessage) {
 		Facts []fact `json:"facts"`
 	}
 	input := map[string]any{"chat": question.Text, "sent": question.Sent.In(a.location), "existing": b.profile.modelFacts()}
-	if err := complete(ctx, a.worker, memoryProtocol, input, &result); err != nil || result.Facts == nil || len(result.Facts) > 5 {
+	recording.start("Memory update", memoryProtocol, input)
+	data, err := complete(ctx, a.worker, memoryProtocol, input, &result)
+	defer func() { recording.finish(data, err) }()
+	if err == nil && (result.Facts == nil || len(result.Facts) > 5) {
+		err = fmt.Errorf("expected up to five memory facts")
+	}
+	if err != nil {
 		slog.Warn("Memory extraction failed", "source", "chat")
 		return
 	}
-	if ctx.Err() != nil || a.memoryScope() != b.scope || len(result.Facts) == 0 {
+	if err = ctx.Err(); err != nil || a.memoryScope() != b.scope || len(result.Facts) == 0 {
 		return
 	}
 	// A reconnect can queue an initial review during an ordinary turn.
-	err := a.inbox.db.Update(func(tx *bolt.Tx) error {
+	var facts []Memory
+	err = a.inbox.db.Update(func(tx *bolt.Tx) error {
 		p, err := readMemory(tx, b.scope)
 		if err != nil {
 			return err
@@ -170,10 +177,13 @@ func (a *Agent) learn(ctx context.Context, question ChatMessage) {
 		for _, f := range result.Facts {
 			p.remember(f, "chat", question.ID)
 		}
+		facts = p.Facts
 		return p.save(tx, b.scope)
 	})
 	if err != nil {
 		slog.Warn("Could not save memory", "error", err)
+	} else {
+		recording.saved(facts)
 	}
 }
 
@@ -255,7 +265,7 @@ func (p *memoryProfile) remember(f fact, source string, messageIDs ...string) (l
 	return true, false
 }
 
-func memoryCommand(tx *bolt.Tx, scope string, command ChatMessage) (string, error) {
+func memoryCommand(tx *bolt.Tx, scope string, command ChatMessage, steps *chatSteps) (string, error) {
 	p, err := readMemory(tx, scope)
 	if err != nil {
 		return "", err
@@ -307,6 +317,9 @@ func memoryCommand(tx *bolt.Tx, scope string, command ChatMessage) (string, erro
 		reply = "Memory is on."
 	default:
 		return "Use /memory to see saved facts and available commands.", nil
+	}
+	if steps != nil && (args[1] == "forget" || args[1] == "clear") {
+		tx.OnCommit(steps.clear)
 	}
 	return reply, p.save(tx, scope)
 }

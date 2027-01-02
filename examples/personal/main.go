@@ -42,6 +42,7 @@ type config struct {
 	Prompt            string      `json:"prompt"`
 	Triage            modelConfig `json:"triage"`
 	Worker            modelConfig `json:"worker"`
+	ChatSteps         bool        `json:"chat_steps,omitempty"`
 	WebSearch         bool        `json:"web_search,omitempty"`
 	Maildir           string      `json:"maildir"`
 	Inbox             string      `json:"inbox"`
@@ -266,6 +267,9 @@ func run(ctx context.Context, path string, once bool, interval time.Duration) er
 		return err
 	}
 	defer inbox.Close()
+	if cfg.ChatSteps {
+		inbox.EnableChatSteps()
+	}
 	if err := notifications.ImportChat(inbox); err != nil {
 		return err
 	}

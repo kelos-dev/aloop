@@ -77,6 +77,7 @@ func TestWebSearchChatAndSchedule(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		a.inbox.EnableChatSteps()
 		chat("now", task)
 		chat("later", "Schedule it")
 		want := "Open two hours before the meeting.\n\n<" + link + ">"
@@ -86,6 +87,9 @@ func TestWebSearchChatAndSchedule(t *testing.T) {
 		time.Sleep(16 * time.Hour)
 		if err := a.RunOnce(t.Context()); err != nil || sent != want || searches != 2 {
 			t.Fatalf("expected a fresh cited notification, searches=%d, err=%v", searches, err)
+		}
+		if len(a.inbox.steps.questions) != 2 || len(a.inbox.ChatSteps("user:later").Steps) != 2 {
+			t.Fatal("scheduled work appeared in chat steps")
 		}
 	})
 }
@@ -128,6 +132,7 @@ func TestWebSearchOnlyAllowsAnAnswer(t *testing.T) {
 			return "", nil
 		}))
 		a := scheduleAgent(t, filepath.Join(t.TempDir(), "inbox"), replies(t, webCall, step), nil, mail)
+		a.inbox.EnableChatSteps()
 		count := 0
 		a, err := a.WithWebSearch(func(context.Context, string, string) (WebResult, error) {
 			count++
@@ -141,6 +146,9 @@ func TestWebSearchOnlyAllowsAnAnswer(t *testing.T) {
 		}
 		if err := a.RunOnce(t.Context()); err != nil {
 			t.Fatal(err)
+		}
+		if a.inbox.ChatSteps("user:q").Error == "" {
+			t.Error("missing web answer fallback in Steps")
 		}
 		answer, err := a.inbox.ChatMessage("answer:user:q")
 		if err != nil || count != 1 || !strings.Contains(answer.Text, "couldn’t") {

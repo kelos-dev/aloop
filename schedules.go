@@ -243,7 +243,7 @@ func (a *Agent) deliverSchedule(ctx context.Context, s Schedule) error {
 	prompt += "\n" + chatReadProtocol + `
 This is a scheduled notification. Answer the scheduled request now, using current information for summaries. Return the notification text as answer. Do not schedule anything or change preferences. The host delivers your answer to the user.`
 	input := map[string]any{"question": s.Task, "scheduled_for": s.At, "time_zone": a.location.String(), "tools": a.scheduledLookups}
-	reply, _, err := a.completeChat(ctx, prompt, input, nil)
+	reply, _, err := a.completeChat(ctx, prompt, input, nil, nil)
 	if err != nil && !errors.Is(err, errChatLookupLimit) {
 		return err
 	}
